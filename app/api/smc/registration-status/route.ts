@@ -26,8 +26,8 @@ export const dynamic = 'force-dynamic'
 // Privacy: the caller must already hold the Stripe Checkout Session id (only
 // the paying guest is redirected here with it). The response carries no
 // personal data — only the state, quantity and, once confirmed, the booking
-// reference and ticket token that the guest's own email and ticket link
-// already contain.
+// reference, ticket token and amount paid that the guest's own email and
+// ticket link already contain. The amount feeds the Meta Purchase event.
 
 export type SmcPublicStatus =
   | 'confirming' // checkout returned, payment not yet confirmed
@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
   if (!state) return json('not_found', {}, 404)
 
   const { reg } = state
-  if (state.confirmed) return json('confirmed', { quantity: reg.quantity, ...state.confirmed })
+  if (state.confirmed) return json('confirmed', { quantity: reg.quantity, totalAmount: reg.total_amount, ...state.confirmed })
   if (reg.status === 'paid_over_capacity') return json('paid_over_capacity', { quantity: reg.quantity })
 
   // Not confirmed in our database yet: ask Stripe directly.
@@ -116,7 +116,7 @@ export async function GET(req: NextRequest) {
       return json('confirming', { quantity: reg.quantity })
     }
     state = await readState(sessionId).catch(() => null)
-    if (state?.confirmed) return json('confirmed', { quantity: reg.quantity, ...state.confirmed })
+    if (state?.confirmed) return json('confirmed', { quantity: reg.quantity, totalAmount: reg.total_amount, ...state.confirmed })
     if (state?.reg.status === 'paid_over_capacity') return json('paid_over_capacity', { quantity: reg.quantity })
     return json('confirming', { quantity: reg.quantity })
   }
