@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, CheckCircle2, Clock, Loader2, MessageCircle, XCircle } from 'lucide-react'
+import { trackSmcPurchase } from '@/lib/smc/pixel'
 
 type Status =
   | 'confirming'
@@ -17,6 +18,7 @@ interface StatusResponse {
   quantity?: number
   reference?: string
   ticketToken?: string
+  totalAmount?: number
 }
 
 const FINAL: Status[] = ['confirmed', 'paid_over_capacity', 'failed', 'expired', 'not_found']
@@ -63,6 +65,18 @@ export default function SmcConfirmationStatus({
       clearTimeout(timer)
     }
   }, [sessionId])
+
+  // Meta Purchase: only once the booking is confirmed by Stripe + our webhook,
+  // with the amount from the registration row (never from the URL).
+  useEffect(() => {
+    if (!sessionId || data.status !== 'confirmed' || !data.reference || data.totalAmount == null) return
+    trackSmcPurchase({
+      sessionId,
+      reference: data.reference,
+      value: Number(data.totalAmount),
+      quantity: data.quantity ?? 1,
+    })
+  }, [sessionId, data.status, data.reference, data.totalAmount, data.quantity])
 
   const { status } = data
 

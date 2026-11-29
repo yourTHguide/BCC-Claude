@@ -3,6 +3,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { ArrowRight, ChevronDown, CreditCard, Landmark, Minus, Plus, QrCode } from 'lucide-react'
 import { SMC_MAX_TICKETS_PER_BOOKING, SMC_MIN_AGE, SMC_TERMS } from '@/lib/smc/terms'
+import { trackSmcInitiateCheckout } from '@/lib/smc/pixel'
 
 type PaymentMethod = 'promptpay' | 'card'
 
@@ -110,6 +111,7 @@ export default function SmcBookingForm({
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok && typeof data.url === 'string') {
+        trackSmcInitiateCheckout(total, quantity)
         window.location.assign(data.url)
         return
       }
