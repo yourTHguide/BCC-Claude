@@ -1,6 +1,9 @@
 import type Stripe from 'stripe'
 import { getServiceSupabase } from '@/lib/supabase'
 import { generateTicketToken } from '@/lib/tickets'
+import { formatBookingReference } from '@/lib/bookingReference'
+import { sendCapiEvent } from '@/lib/metaCapi'
+import { SMC_PIXEL_CONTENT_ID, SMC_PIXEL_CONTENT_NAME } from '@/lib/smc/pixel'
 
 // One verification + fulfilment path for every way an SMC payment can be
 // confirmed: the Stripe webhook (primary) and the confirmation page's
@@ -64,5 +67,55 @@ export async function fulfilVerifiedSmcSession(session: Stripe.Checkout.Session)
     p_admin_recipient: process.env.ADMIN_NOTIFY_EMAIL ?? null,
   })
   if (error) throw new Error(error.message)
-  return String((data as any)?.outcome ?? 'fulfilled')
+  const outcome = String((data as any)?.outcome ?? 'fulfilled')
+
+  // 'fulfilled' is returned exactly once per registration, so the server-side
+  // Purchase is sent once even when the webhook and the confirmation page race.
+  const bookingId = (data as any)?.booking_id as string | undefined
+  if (outcome === 'fulfilled' && bookingId) {
+    await sendSmcPurchaseToMeta(session, bookingId)
+  }
+  return outcome
+}
+
+// Server-side Meta Purchase for a confirmed SMC booking. Only for guests who
+// accepted tracking (meta_consent on the session). event_id matches the
+// browser Purchase in lib/smc/pixel.ts so Meta counts the booking once.
+async function sendSmcPurchaseToMeta(session: Stripe.Checkout.Session, bookingId: string): Promise<void> {
+  const md = session.metadata ?? {}
+  if (md.meta_consent !== '1' || !md.registration_id) return
+  try {
+    const { data: reg } = await getServiceSupabase()
+      .from('smc_registrations')
+      .select('lead_name, lead_email, lead_whatsapp, quantity, total_amount')
+      .eq('id', md.registration_id)
+      .maybeSingle()
+    if (!reg) return
+    const host = md.meta_host || 'bestnightlifethailand.com'
+    await sendCapiEvent({
+      eventName: 'Purchase',
+      eventId: `smc_${formatBookingReference('smc', bookingId)}`,
+      eventSourceUrl: `https://${host}/single-meet-club/confirmation`,
+      user: {
+        email: reg.lead_email ?? session.customer_details?.email ?? null,
+        phone: reg.lead_whatsapp,
+        fullName: reg.lead_name,
+        fbp: md.meta_fbp,
+        fbc: md.meta_fbc,
+        clientIp: md.meta_ip,
+        userAgent: md.meta_ua,
+      },
+      custom: {
+        content_ids: [SMC_PIXEL_CONTENT_ID],
+        content_name: SMC_PIXEL_CONTENT_NAME,
+        content_type: 'product',
+        content_category: 'Nightlife Event',
+        currency: 'THB',
+        value: Number(reg.total_amount),
+        num_items: reg.quantity ?? 1,
+      },
+    })
+  } catch (err: any) {
+    console.error(`SMC Meta CAPI: ${err?.message ?? err}`)
+  }
 }

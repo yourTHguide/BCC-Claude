@@ -6,6 +6,7 @@ import { resolveStorefront } from '@/lib/storefront'
 import { isPreviewOrDev, isProductionDeployment, smcCheckoutAudienceAllowed, smcCheckoutReadiness } from '@/lib/smc/env'
 import { SMC_MAX_TICKETS_PER_BOOKING, SMC_TERMS_VERSION } from '@/lib/smc/terms'
 import { stripePaymentLabel } from '@/lib/stripePaymentLabel'
+import { CONSENT_COOKIE, CONSENT_VERSION } from '@/lib/consentConfig'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,6 +31,26 @@ const KNOWN_DB_ERRORS = new Set([
 
 function fail(code: string, status: number) {
   return NextResponse.json({ code }, { status })
+}
+
+// Meta Conversions API attribution, captured only when the guest accepted
+// tracking on the cookie banner (the same consent that loads the pixel).
+// Carried on the Stripe session so the confirmed-booking server event can be
+// matched to the guest's ad click. Without consent, nothing is captured and
+// no server event is sent for this booking.
+function metaAttribution(req: NextRequest, host: string): Record<string, string> {
+  const consent = req.cookies.get(CONSENT_COOKIE)?.value
+  if (!consent || decodeURIComponent(consent) !== `${CONSENT_VERSION}:all`) return {}
+  const out: Record<string, string> = { meta_consent: '1', meta_host: host.slice(0, 100) }
+  const fbp = req.cookies.get('_fbp')?.value
+  const fbc = req.cookies.get('_fbc')?.value
+  const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim()
+  const ua = req.headers.get('user-agent') ?? ''
+  if (fbp) out.meta_fbp = fbp.slice(0, 200)
+  if (fbc) out.meta_fbc = fbc.slice(0, 500)
+  if (ip) out.meta_ip = ip.slice(0, 64)
+  if (ua) out.meta_ua = ua.slice(0, 500)
+  return out
 }
 
 function cleanName(v: unknown): string | null {
@@ -126,12 +147,13 @@ export async function POST(req: NextRequest) {
   const appUrl =
     isProductionDeployment() && resolveStorefront(host) === 'bnt' ? `https://${host}` : getAppUrl('bnt')
   const expiresAt = Math.floor(Date.now() / 1000) + SESSION_MINUTES * 60
-  const metadata = {
+  const metadata: Record<string, string> = {
     flow: 'smc',
     registration_id: reg.id,
     event_id: reg.event_id,
     product_id: reg.product_id,
     storefront: 'bnt',
+    ...metaAttribution(req, host),
   }
 
   // Payment label for the Stripe dashboard ("Single Meet Club · Sat 22 Nov 2026").
