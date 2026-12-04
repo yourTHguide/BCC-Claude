@@ -123,3 +123,16 @@ test('owner: list, match a waiting number, mark sent; WhatsApp link carries the 
   const denied: Response = await owner.GET(new NextRequest(`http://x/api/admin/night-joins?date=${future}`))
   assert.equal(denied.status, 403)
 })
+
+test('first name only, surname only, or a one-letter slip match when only one booking fits', async () => {
+  const c = (name: string) => ({ kind: 'bookings' as const, id: name, name, email: null, eventId: null })
+  const night = [c('John Smith'), c('Maria Garcia Lopez'), c('Ann Lee')]
+  assert.equal(nj.pickMatch({ name: 'John', email: null }, night)?.name, 'John Smith')
+  assert.equal(nj.pickMatch({ name: 'Smith', email: null }, night)?.name, 'John Smith')
+  assert.equal(nj.pickMatch({ name: 'Jon', email: null }, night)?.name, 'John Smith')
+  assert.equal(nj.pickMatch({ name: 'Maria Garcia', email: null }, night)?.name, 'Maria Garcia Lopez')
+  // Two people called John that night → nobody is guessed.
+  assert.equal(nj.pickMatch({ name: 'John', email: null }, [...night, c('John Brown')]), null)
+  assert.equal(nj.pickMatch({ name: 'Jon', email: null }, [...night, c('Joan Brown')]), null)
+  assert.equal(nj.pickMatch({ name: 'Peter', email: null }, night), null)
+})

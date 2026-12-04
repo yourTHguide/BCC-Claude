@@ -179,6 +179,10 @@ export default function NightPage() {
                 <p style={{ margin: 0, fontSize: '18px', fontWeight: 700 }}>Thanks — we’re checking your booking</p>
                 <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.85)' }}>We couldn’t find <b>“{s.name}”</b> on <b>{pretty(s.date)}</b> yet. We’ll keep checking, and send the group link to <b>{s.phone}</b> on WhatsApp once it’s confirmed — no need to do anything.</p>
                 <p style={{ margin: 0, fontSize: '13px', lineHeight: 1.5, color: 'rgba(255,255,255,0.7)' }}>Booked in the last hour? Bookings from partner sites can take a little while to reach us.</p>
+                <a href={`https://wa.me/66660399569?text=${encodeURIComponent(`Hi Bangkok Club Crawl! I booked for ${pretty(s.date, true)} under the name ${s.name}, but your page couldn’t find my booking. My WhatsApp is ${s.phone}.`)}`} target="_blank" rel="noopener noreferrer"
+                  style={{ marginTop: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', height: '48px', borderRadius: '12px', background: '#25D366', color: '#062b14', textDecoration: 'none', fontSize: '15px', fontWeight: 700 }}>
+                  Message us on WhatsApp
+                </a>
               </div>
             )}
             <button type="button" onClick={() => { setEdit(true); setName(s.name); setDate(s.date) }} style={{ height: '46px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.22)', background: 'transparent', color: '#fff', fontSize: '14px', fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' }}>
