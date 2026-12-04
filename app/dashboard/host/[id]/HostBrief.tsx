@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { needsReport } from '@/lib/hostPayout'
+import { ACADEMY_FOR_HOSTS } from '@/lib/features'
 
 // The host's Brief for one night: what they need before and during the crawl.
 // Every item shows, set or not, so the host can see what is still missing.
@@ -104,13 +105,13 @@ export default function HostBrief({ event, headcount, onTab, expenseCount = 0, r
         ) : <p style={missing}>Not set yet.</p>}
       </div>
 
-      <div style={{ borderRadius: '12px', padding: '2px', background: 'linear-gradient(135deg,#EA003A,#820065)', marginBottom: '10px' }}>
+      {ACADEMY_FOR_HOSTS && <div style={{ borderRadius: '12px', padding: '2px', background: 'linear-gradient(135deg,#EA003A,#820065)', marginBottom: '10px' }}>
         <div style={{ borderRadius: '10px', background: '#1A0015', padding: '12px', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
           <p style={{ ...head, gridColumn: '1 / -1', margin: 0, color: '#FF5C85' }}>Need help right now?</p>
           <a href="/dashboard/host/academy?k=situations" style={{ ...btn, height: '56px', flexDirection: 'column', gap: 0, border: '1px solid rgba(234,0,58,0.5)', background: 'rgba(234,0,58,0.14)', color: '#fff' }}>🆘 Situations</a>
           <a href="/dashboard/host/academy?k=icebreakers" style={{ ...btn, height: '56px', flexDirection: 'column', gap: 0, border: '1px solid rgba(255,255,255,0.15)', color: '#fff' }}>🎲 Icebreakers</a>
         </div>
-      </div>
+      </div>}
 
       {event.specialNotes && (
         <div style={card}>

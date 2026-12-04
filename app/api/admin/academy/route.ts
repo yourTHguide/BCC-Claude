@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { hostAcademy, markDone } from '@/lib/academy'
+import { ACADEMY_FOR_HOSTS } from '@/lib/features'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,6 +12,8 @@ export async function GET(req: NextRequest) {
   const auth = await requireAdmin()
   if ('response' in auth) return auth.response
   const preview = req.nextUrl.searchParams.get('preview') === '1' && auth.admin.role !== 'staff'
+  // Hidden from hosts until the owner switches it on.
+  if (!ACADEMY_FOR_HOSTS && auth.admin.role === 'staff') return NextResponse.json({ training: { done: 0, total: 0, next: null }, sections: [] })
   return NextResponse.json(await hostAcademy(getServiceSupabase(), auth.admin.userId, { drafts: preview }))
 }
 

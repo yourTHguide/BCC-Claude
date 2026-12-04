@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { NextRequest } from 'next/server'
 import { FakeDb } from './helpers/fakeDb.ts'
 
+process.env.NEXT_PUBLIC_ACADEMY = 'on'
 const host = await import('../app/api/admin/academy/route.ts')
 const manage = await import('../app/api/admin/academy/manage/route.ts')
 const { videoEmbed } = await import('../lib/academy.ts')
