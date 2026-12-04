@@ -18,6 +18,7 @@ const LINKS: [string, string][] = [
   ['/dashboard/leads', '📨 Leads'],
   ['/dashboard/products', '🧩 Products'],
   ['/dashboard/reports', '📝 Reports'],
+  ['/dashboard/academy', '📚 Academy'],
   ['/dashboard/requests', '🔁 Requests'],
   ['/dashboard/whatsapp', '📲 WhatsApp list'],
   ['/dashboard/commissions', '💸 Commission'],
