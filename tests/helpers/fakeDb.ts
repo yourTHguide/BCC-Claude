@@ -21,7 +21,7 @@ export class FakeDb {
     bnt_waitlist: [], bnt_waitlist_announcements: [], bnt_waitlist_deliveries: [],
     bnt_experience_inquiries: [], bnt_contact_messages: [],
     bokun_bookings: [], bokun_sync_runs: [], bokun_sync_log: [], host_invites: [], admin_users: [], booking_attendees: [], product_content: [],
-    host_reports: [], host_expenses: [], expenses: [], van_reminders: [], guests: [], guest_activity: [], booking_options: [], guest_credits: [], guest_login_codes: [], guest_sessions: [], review_requests: [], booking_change_requests: [], night_joins: [], academy_sections: [], academy_lessons: [], academy_progress: [],
+    host_reports: [], host_expenses: [], expenses: [], van_reminders: [], guests: [], guest_activity: [], booking_options: [], guest_credits: [], guest_login_codes: [], guest_sessions: [], review_requests: [], booking_change_requests: [], night_joins: [], academy_sections: [], academy_lessons: [], academy_progress: [], venue_counts: [],
   }
   failRules: FailRule[] = []
   from(table: string) {

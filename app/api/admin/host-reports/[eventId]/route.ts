@@ -31,7 +31,8 @@ async function load(db: any, eventId: string) {
     db.from('host_reports').select('*').eq('event_id', ev.id).order('created_at', { ascending: true }),
     db.from('host_expenses').select('*').eq('event_id', ev.id).order('created_at', { ascending: true }),
   ])
-  return { ev, guests: guests ?? [], reports: (reports ?? []) as any[], expenses: (expenses ?? []) as any[] }
+  const { data: vcs } = await db.from('venue_counts').select('venue_key, venue, host_name, guests, updated_at').eq('event_id', ev.id)
+  return { ev, guests: guests ?? [], reports: (reports ?? []) as any[], expenses: (expenses ?? []) as any[], venueCounts: (vcs ?? []) as any[] }
 }
 
 const pendingOf = (expenses: any[], hostUserId: string) => expenses.filter((e) => e.host_user_id === hostUserId && e.status === 'pending').length
@@ -62,6 +63,12 @@ export async function GET(_req: NextRequest, { params }: { params: { eventId: st
     suggestedFee: Math.round(suggestedHostFee(checkedIn) / Math.max(1, hosts.length)),
     reports,
     waitingFor: hosts.filter((h) => !d.reports.some((r) => r.host_name === h)),
+    // Guests at each venue (what we settle with the venue): per host + total.
+    venueCounts: ['venue1', 'venue2', 'venue3', 'venue4'].map((k) => {
+      const rows = d.venueCounts.filter((c: any) => c.venue_key === k)
+      const name = d.ev.venue_route?.[k] || rows[0]?.venue
+      return name ? { venue: name, byHost: rows.map((c: any) => ({ host: c.host_name, guests: c.guests, at: c.updated_at })), total: rows.reduce((s: number, c: any) => s + c.guests, 0), counted: rows.length > 0 } : null
+    }).filter(Boolean),
     canWaive: hosts.filter((h) => !d.reports.some((r) => r.host_name === h && r.status === 'submitted')),
     expenses: d.expenses.map((e) => ({ id: e.id, hostName: e.host_name, category: e.category, note: e.note, amount: e.amount, status: e.status, reviewNote: e.review_note, hasReceipt: !!e.receipt_path, receipts: (e.receipt_path ? 1 : 0) + (e.extra_receipts ?? []).length, createdAt: e.created_at })),
   })

@@ -279,3 +279,27 @@ test('an expense can carry several receipts (each uploaded on its own), up to 5'
   assert.equal((await call(expenses.DELETE, 'DELETE', { id })).status, 200)
   assert.equal(Object.keys(db.files).filter((k) => k.startsWith('host-receipts/')).length, 0)
 })
+
+test('guests at each venue: host counts on the night; owner sees per host + total', async () => {
+  const venues = await import('../app/api/admin/host/events/[id]/venues/route.ts')
+  // Before the night: closed.
+  ev.event_date = day(2)
+  assert.equal((await call(venues.POST, 'POST', { venueKey: 'venue1', guests: 8 })).status, 409)
+  ev.event_date = day(-1)
+  assert.equal((await call(venues.GET, 'GET')).json.open, true)
+  assert.equal((await call(venues.POST, 'POST', { venueKey: 'venue1', guests: 8 })).status, 200)
+  assert.equal((await call(venues.POST, 'POST', { venueKey: 'venue1', guests: 7 })).status, 200, 'update, not a second row')
+  assert.equal((await call(venues.POST, 'POST', { venueKey: 'venue2', guests: 6 })).status, 200)
+  assert.equal((await call(venues.POST, 'POST', { venueKey: 'venue3', guests: 5 })).status, 400, 'venue3 is empty on this route')
+  assert.equal((await call(venues.POST, 'POST', { venueKey: 'venue1', guests: -1 })).status, 400)
+  const g = await call(venues.GET, 'GET')
+  assert.deepEqual([g.json.counts.venue1.guests, g.json.byVenue.Levels], [7, 7])
+  assert.equal(db.tables.venue_counts.length, 2)
+  // Another host on the night counts their own van.
+  ev.host_assigned_2 = 'Boom'
+  ;(globalThis as any).__admin = BOOM
+  await call(venues.POST, 'POST', { venueKey: 'venue1', guests: 5 })
+  ;(globalThis as any).__admin = { userId: 'o', role: 'owner', email: 'o@example.test', displayName: 'Guide' }
+  const o = await call(review.GET, 'GET')
+  assert.deepEqual(o.json.venueCounts.map((v: any) => [v.venue, v.total, v.counted]), [['Levels', 12, true], ['Sugar Club', 6, true]])
+})

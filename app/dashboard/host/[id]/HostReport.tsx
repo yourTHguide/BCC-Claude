@@ -18,6 +18,11 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const timer = useRef<any>(null)
+  // Guests counted at each venue on the night (from the night page), by venue name.
+  const [vc, setVc] = useState<Record<string, number>>({})
+  useEffect(() => {
+    fetch(`/api/admin/host/events/${eventId}/venues`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => setVc(j?.byVenue ?? {})).catch(() => {})
+  }, [eventId])
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/admin/host/events/${eventId}/report`, { cache: 'no-store' }).catch(() => null)
@@ -109,7 +114,10 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
         {r.venues.length === 0 && <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.4)' }}>No route was set for this night.</p>}
         {r.venues.map((v: any, i: number) => (
           <div key={v.venue} style={{ marginBottom: '10px' }}>
-            <div style={{ fontSize: '14px', fontWeight: 600, marginBottom: '4px' }}>{i + 1}. {v.venue}</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '14px', fontWeight: 600, marginBottom: '4px' }}>
+              <span>{i + 1}. {v.venue}</span>
+              <span style={{ fontWeight: 400, color: vc[v.venue] != null ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)' }}>{vc[v.venue] != null ? `👥 ${vc[v.venue]} guests` : 'not counted'}</span>
+            </div>
             <textarea rows={2} value={v.comment} disabled={ro} onChange={(e) => update({ ...r, venues: r.venues.map((x: any, n: number) => (n === i ? { ...x, comment: e.target.value } : x)) })} placeholder="How was the vibe here? Crowd, music, door, service…" maxLength={1000} style={box} />
           </div>
         ))}

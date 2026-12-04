@@ -128,6 +128,16 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
       }
     }
   }
+  // Nights of the last 3 days with guests but no venue guest counts (to settle with venues).
+  try {
+    const past = recent.filter((n) => n.event_date < today && n.event_date >= addDaysISO(today, -3) && (n.host_assigned || n.host_assigned_2) && (opsById.get(n.id)?.guestsBooked ?? 0) > 0 && !isCancelledEvent(n))
+    if (past.length) {
+      const { data: vcs } = await db.from('venue_counts').select('event_id').in('event_id', past.map((n) => n.id))
+      const counted = new Set(((vcs ?? []) as any[]).map((v) => v.event_id))
+      for (const n of past.filter((x) => !counted.has(x.id))) todo.push({ id: `vc-${n.id}`, level: 'yellow', title: 'No guest counts at the venues', detail: `${n.night_name}, ${dateLabel(n.event_date)} — ask ${[n.host_assigned, n.host_assigned_2].filter(Boolean).join(' & ')} before settling`, href: `/dashboard/reports/${n.id}`, action: 'Open' })
+    }
+  } catch { /* table not on this database yet */ }
+
   const invites = await loadInviteViews(db, {}, now).catch(() => [])
   const earnedByHost = new Map<string, number>()
   for (const v of invites) if (v.state === 'earned') earnedByHost.set(v.hostName, (earnedByHost.get(v.hostName) ?? 0) + v.amount)

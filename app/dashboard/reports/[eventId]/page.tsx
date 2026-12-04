@@ -130,6 +130,34 @@ export default function ReportDetailPage({ params }: { params: { eventId: string
           </div>
         )}
 
+        {d.venueCounts?.length > 0 && (
+          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm">
+            <h2 className="font-semibold">Guests at each venue</h2>
+            <p className="mt-1 text-xs text-white/50">Counted by the host on arrival — the number to settle with each venue. Hosts not included.</p>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[420px] border-collapse">
+                <thead><tr className="text-left text-white/60">
+                  <th className="py-1 pr-3 font-semibold">Venue</th>
+                  {Array.from(new Set(d.venueCounts.flatMap((v: any) => v.byHost.map((h: any) => h.host)))).map((h: any) => <th key={h} className="py-1 pr-3 font-semibold">{h}</th>)}
+                  <th className="py-1 font-semibold">Total</th>
+                </tr></thead>
+                <tbody>
+                  {d.venueCounts.map((v: any, i: number) => {
+                    const hostsAll = Array.from(new Set(d.venueCounts.flatMap((x: any) => x.byHost.map((h: any) => h.host)))) as string[]
+                    return (
+                      <tr key={i} className="border-t border-white/5">
+                        <td className="py-2 pr-3">{i + 1}. {v.venue}</td>
+                        {hostsAll.map((h) => { const c = v.byHost.find((x: any) => x.host === h); return <td key={h} className="py-2 pr-3">{c ? <>{c.guests} <span className="text-xs text-white/45">{new Date(c.at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Bangkok' })}</span></> : <span className="text-white/35">—</span>}</td> })}
+                        <td className="py-2 font-semibold">{v.counted ? v.total : <span className="font-normal text-amber-300">not counted</span>}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
         {d.reports.map((r: any) => <HostReport key={r.id} r={r} suggested={d.suggestedFee} busy={busy} act={act} />)}
 
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm">
