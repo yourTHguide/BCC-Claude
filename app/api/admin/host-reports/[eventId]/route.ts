@@ -63,7 +63,7 @@ export async function GET(_req: NextRequest, { params }: { params: { eventId: st
     reports,
     waitingFor: hosts.filter((h) => !d.reports.some((r) => r.host_name === h)),
     canWaive: hosts.filter((h) => !d.reports.some((r) => r.host_name === h && r.status === 'submitted')),
-    expenses: d.expenses.map((e) => ({ id: e.id, hostName: e.host_name, category: e.category, note: e.note, amount: e.amount, status: e.status, reviewNote: e.review_note, hasReceipt: !!e.receipt_path, createdAt: e.created_at })),
+    expenses: d.expenses.map((e) => ({ id: e.id, hostName: e.host_name, category: e.category, note: e.note, amount: e.amount, status: e.status, reviewNote: e.review_note, hasReceipt: !!e.receipt_path, receipts: (e.receipt_path ? 1 : 0) + (e.extra_receipts ?? []).length, createdAt: e.created_at })),
   })
 }
 

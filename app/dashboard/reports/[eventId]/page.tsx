@@ -139,7 +139,9 @@ export default function ReportDetailPage({ params }: { params: { eventId: string
             <div key={e.id} className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2">
               <span>
                 <b>{baht(e.amount)}</b> · {HOST_EXPENSE_CATEGORIES.find((c) => c.key === e.category)?.label ?? e.category}{e.note ? ` · ${e.note}` : ''} <span className="text-white/50">({e.hostName})</span>
-                {e.hasReceipt && <> · <a className="underline" target="_blank" rel="noopener noreferrer" href={`/api/admin/host/events/${d.night.eventId}/expenses?receipt=${e.id}`}>receipt</a></>}
+                {Array.from({ length: e.receipts ?? (e.hasReceipt ? 1 : 0) }, (_, n) => (
+                  <span key={n}> · <a className="underline" target="_blank" rel="noopener noreferrer" href={`/api/admin/host/events/${d.night.eventId}/expenses?receipt=${e.id}&n=${n}`}>{(e.receipts ?? 1) > 1 ? `receipt ${n + 1}` : 'receipt'}</a></span>
+                ))}
               </span>
               {e.status === 'pending' ? (
                 <span className="flex gap-2">

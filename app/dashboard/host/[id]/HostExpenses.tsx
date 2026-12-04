@@ -17,7 +17,10 @@ const field = { width: '100%', minWidth: 0, maxWidth: '100%', display: 'block', 
 export default function HostExpenses({ eventId, expenses, onChange }: { eventId: string; expenses: any[]; onChange: () => void }) {
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState({ category: 'taxi', amount: '', note: '' })
-  const [file, setFile] = useState<File | null>(null)
+  // Up to 5 receipts per expense; each uploads on its own request.
+  const [files, setFiles] = useState<(File | null)[]>([null])
+  const MAX = 5
+  const tooBig = files.some((f) => (f?.size ?? 0) > 4 * 1024 * 1024)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -27,12 +30,23 @@ export default function HostExpenses({ eventId, expenses, onChange }: { eventId:
     fd.set('category', form.category)
     fd.set('amount', form.amount)
     fd.set('note', form.note)
-    if (file) fd.set('receipt', file)
+    const chosen = files.filter(Boolean) as File[]
+    if (chosen[0]) fd.set('receipt', chosen[0])
     const res = await fetch(`/api/admin/host/events/${eventId}/expenses`, { method: 'POST', body: fd }).catch(() => null)
     const json = res ? await res.json().catch(() => ({})) : { error: 'Connection problem. Try again.' }
+    if (!res?.ok) { setBusy(false); return setError(json.error || 'Could not save the expense.') }
+    // The other receipts, one at a time.
+    const failed: number[] = []
+    for (let i = 1; i < chosen.length; i++) {
+      const more = new FormData()
+      more.set('addTo', json.id)
+      more.set('receipt', chosen[i])
+      const r = await fetch(`/api/admin/host/events/${eventId}/expenses`, { method: 'POST', body: more }).catch(() => null)
+      if (!r?.ok) failed.push(i + 1)
+    }
     setBusy(false)
-    if (!res?.ok) return setError(json.error || 'Could not save the expense.')
-    setAdding(false); setForm({ category: 'taxi', amount: '', note: '' }); setFile(null)
+    setAdding(false); setForm({ category: 'taxi', amount: '', note: '' }); setFiles([null])
+    if (failed.length) alert(`Expense saved, but receipt ${failed.join(', ')} didn’t upload. Remove the expense and add it again, or tell the owner.`)
     onChange()
   }
 
@@ -61,14 +75,25 @@ export default function HostExpenses({ eventId, expenses, onChange }: { eventId:
           </select>
           <input inputMode="numeric" placeholder="Amount (฿)" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value.replace(/[^\d]/g, '') })} style={field} disabled={busy} />
           <input placeholder="Note (e.g. Grab from venue 2 to 3)" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} style={field} disabled={busy} maxLength={300} />
-          <label style={{ fontSize: '13px', color: 'rgba(255,255,255,0.75)' }}>
-            Receipt (photo or PDF, optional)
-            <input type="file" accept="image/*,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={busy} style={{ display: 'block', marginTop: '6px', fontSize: '13px', maxWidth: '100%' }} />
-          </label>
-          {file && file.size > 4 * 1024 * 1024 && <p style={{ color: '#FCA5A5', fontSize: '12px', margin: 0 }}>That file is over 4 MB — take a smaller photo.</p>}
+          <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.75)' }}>
+            Receipts (photos or PDF, optional)
+            {files.map((f, i) => (
+              <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', minWidth: 0 }}>
+                <input type="file" accept="image/*,application/pdf" aria-label={`Receipt ${i + 1}`} onChange={(e) => { const next = [...files]; next[i] = e.target.files?.[0] ?? null; setFiles(next) }} disabled={busy} style={{ flex: 1, minWidth: 0, fontSize: '13px', maxWidth: '100%' }} />
+                {files.length > 1 && <button type="button" aria-label={`Remove receipt ${i + 1}`} onClick={() => setFiles(files.filter((_, j) => j !== i))} disabled={busy} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.6)', fontSize: '18px', cursor: 'pointer', padding: '0 4px' }}>×</button>}
+              </div>
+            ))}
+            {files.length < MAX && files[files.length - 1] && (
+              <button type="button" onClick={() => setFiles([...files, null])} disabled={busy}
+                style={{ marginTop: '8px', height: '34px', padding: '0 12px', borderRadius: '8px', border: '1px dashed rgba(255,255,255,0.3)', background: 'transparent', color: '#fff', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+                + Add another receipt
+              </button>
+            )}
+          </div>
+          {tooBig && <p style={{ color: '#FCA5A5', fontSize: '12px', margin: 0 }}>A file is over 4 MB — take a smaller photo.</p>}
           {error && <p role="alert" style={{ color: '#FCA5A5', fontSize: '13px', margin: 0 }}>{error}</p>}
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={save} disabled={busy || !form.amount || (file?.size ?? 0) > 4 * 1024 * 1024} style={{ flex: 1, height: '42px', borderRadius: '8px', border: 'none', background: '#EA003A', color: '#fff', fontWeight: 600, cursor: 'pointer', opacity: busy ? 0.6 : 1 }}>{busy ? 'Saving…' : 'Save'}</button>
+            <button onClick={save} disabled={busy || !form.amount || tooBig} style={{ flex: 1, height: '42px', borderRadius: '8px', border: 'none', background: '#EA003A', color: '#fff', fontWeight: 600, cursor: 'pointer', opacity: busy ? 0.6 : 1 }}>{busy ? 'Saving…' : 'Save'}</button>
             <button onClick={() => { setAdding(false); setError('') }} disabled={busy} style={{ height: '42px', padding: '0 14px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.15)', background: 'transparent', color: '#fff', cursor: 'pointer' }}>Cancel</button>
           </div>
         </div>
@@ -84,7 +109,9 @@ export default function HostExpenses({ eventId, expenses, onChange }: { eventId:
             </div>
             <div style={{ marginTop: '2px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <span style={{ color: STATUS[e.status]?.[1] }}>{STATUS[e.status]?.[0]}{e.reviewNote ? ` — ${e.reviewNote}` : ''}</span>
-              {e.hasReceipt && <a href={`/api/admin/host/events/${eventId}/expenses?receipt=${e.id}`} target="_blank" rel="noopener noreferrer" style={{ color: '#fff' }}>View receipt</a>}
+              {Array.from({ length: e.receipts ?? (e.hasReceipt ? 1 : 0) }, (_, n) => (
+                <a key={n} href={`/api/admin/host/events/${eventId}/expenses?receipt=${e.id}&n=${n}`} target="_blank" rel="noopener noreferrer" style={{ color: '#fff' }}>{(e.receipts ?? 1) > 1 ? `Receipt ${n + 1}` : 'View receipt'}</a>
+              ))}
               {e.status === 'pending' && <button onClick={() => remove(e.id)} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.6)', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '13px' }}>Remove</button>}
             </div>
           </div>

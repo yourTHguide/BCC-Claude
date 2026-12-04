@@ -69,7 +69,8 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
 
       <div style={card}>
         <p style={head}>Overall vibe <span style={{ color: '#FF4D6D' }} aria-hidden="true">*</span><span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}> (required)</span></p>
-        <textarea rows={4} value={r.vibe} disabled={ro} onChange={(e) => update({ ...r, vibe: e.target.value })} placeholder="How did the night go? Energy, group mix, timing…" aria-required="true" style={box} />
+        <p id="vibe-help" style={{ margin: '-2px 0 8px', fontSize: '12px', lineHeight: 1.5, color: 'rgba(255,255,255,0.6)' }}>Describe the group’s vibe and energy, and how the guests experienced the night overall.</p>
+        <textarea rows={4} aria-describedby="vibe-help" value={r.vibe} disabled={ro} onChange={(e) => update({ ...r, vibe: e.target.value })} placeholder="How did the night go? Energy, group mix, timing…" aria-required="true" style={box} />
       </div>
 
       <div style={card}>
