@@ -4,7 +4,7 @@ import { getServiceSupabase } from '@/lib/supabase'
 import { loadVanNight } from '@/lib/vanData'
 import { capacityFor } from '@/lib/vans'
 import { BCC_PRODUCT_SLUG } from '@/lib/bookingAvailability'
-import { optionLink, resolveOption, sendOptions } from '@/lib/bookingOptions'
+import { optionLink, proposeDateToNight, resolveOption, sendOptions } from '@/lib/bookingOptions'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +14,7 @@ export const dynamic = 'force-dynamic'
 //   set_host2 { name }         → the Van 2 host (null to clear)
 //   van2     { state: 'running' | 'closed' | 'open' } → run, close (stop sales) or reopen van 2
 //   send_options { reason: 'night_short' | 'van2_short' } → email website guests their choice link
+//   propose_all { scope: 'night' | 'van2', targetEventId, message? } → one new night proposed to everyone
 //   resolve  { optionId, resolution: 'refunded' | 'moved' | 'credited', targetEventId? } → approve
 export async function GET(_req: NextRequest, { params }: { params: { eventId: string } }) {
   const auth = await requireRole(['owner', 'admin'])
@@ -22,10 +23,10 @@ export async function GET(_req: NextRequest, { params }: { params: { eventId: st
     const d = await loadVanNight(getServiceSupabase(), params.eventId)
     if (!d) return NextResponse.json({ error: 'Night not found.' }, { status: 404 })
     const db = getServiceSupabase()
-    const { data: opts } = await db.from('booking_options').select('id, booking_id, token, reason, sent_at, reminder_sent_at, choice, preferred_event_id, preferred_date, preference_note, chosen_at, status, resolution, resolved_at').eq('event_id', d.event.id).order('sent_at', { ascending: true })
+    const { data: opts } = await db.from('booking_options').select('id, booking_id, token, reason, sent_at, reminder_sent_at, choice, proposed_event_id, preferred_event_id, preferred_date, preference_note, chosen_at, status, resolution, resolved_at').eq('event_id', d.event.id).order('sent_at', { ascending: true })
     const options = (opts ?? []) as any[]
     const bIds = options.map((o) => o.booking_id)
-    const evIds = options.map((o) => o.preferred_event_id).filter(Boolean)
+    const evIds = options.flatMap((o) => [o.preferred_event_id, o.proposed_event_id]).filter(Boolean)
     const [{ data: bks }, { data: evs }] = await Promise.all([
       bIds.length ? db.from('bookings').select('id, guest_name, guest_phone, guest_whatsapp, quantity, total_paid').in('id', bIds) : Promise.resolve({ data: [] }),
       evIds.length ? db.from('event_dates').select('id, event_date, night_name').in('id', evIds) : Promise.resolve({ data: [] }),
@@ -38,7 +39,7 @@ export async function GET(_req: NextRequest, { params }: { params: { eventId: st
     return NextResponse.json({
       vanCount: d.event.van_count ?? 1, host: d.event.host_assigned, host2: d.event.host_assigned_2, van2State: d.event.van2_state, capacity: d.event.capacity, taken: d.taken, split: d.split, status: d.status,
       // The guest's personal link (owner only), to send on WhatsApp or copy.
-      options: options.map(({ token, ...o }) => ({ ...o, credit: creditByOpt.get(o.id) ?? null, link: optionLink(token), phone: bk.get(o.booking_id)?.guest_whatsapp || bk.get(o.booking_id)?.guest_phone || null, guestName: bk.get(o.booking_id)?.guest_name ?? 'Guest', quantity: bk.get(o.booking_id)?.quantity ?? 1, totalPaid: bk.get(o.booking_id)?.total_paid ?? 0, preferred: o.preferred_event_id ? ev.get(o.preferred_event_id) ?? null : null })),
+      options: options.map(({ token, ...o }) => ({ ...o, credit: creditByOpt.get(o.id) ?? null, link: optionLink(token), phone: bk.get(o.booking_id)?.guest_whatsapp || bk.get(o.booking_id)?.guest_phone || null, guestName: bk.get(o.booking_id)?.guest_name ?? 'Guest', quantity: bk.get(o.booking_id)?.quantity ?? 1, totalPaid: bk.get(o.booking_id)?.total_paid ?? 0, preferred: o.preferred_event_id ? ev.get(o.preferred_event_id) ?? null : null, proposed: o.proposed_event_id ? ev.get(o.proposed_event_id) ?? null : null })),
     })
   } catch (err) {
     console.error('vans GET error', err)
@@ -84,6 +85,14 @@ export async function POST(req: NextRequest, { params }: { params: { eventId: st
       console.error('send options error', err)
       return NextResponse.json({ error: 'Could not send the options. Try again — guests already emailed are skipped.' }, { status: 500 })
     }
+  } else if (body.action === 'propose_all') {
+    const scope = body.scope === 'van2' ? 'van2' : 'night'
+    if (scope === 'van2' && d.event.van_count !== 2) return NextResponse.json({ error: 'This night isn’t set to 2 vans.' }, { status: 409 })
+    const r = await proposeDateToNight(db, d.event.id, scope, String(body.targetEventId ?? ''), body.message ? String(body.message) : null)
+    if (r.status !== 200) return NextResponse.json({ error: r.error, ...r }, { status: r.status })
+    if (scope === 'van2' && d.event.van2_state !== 'closed') await db.from('event_dates').update({ van2_state: 'closed', capacity: capacityFor(2, 'closed', d.taken) }).eq('id', d.event.id)
+    console.log(`[vans] ${auth.admin.email ?? auth.admin.userId} proposed ${body.targetEventId} to ${scope} of ${d.event.event_date}: ${r.sent?.length ?? 0} sent`)
+    return NextResponse.json({ ok: true, ...r })
   } else if (body.action === 'resolve') {
     const resolution = String(body.resolution)
     if (!['refunded', 'moved', 'credited'].includes(resolution)) return NextResponse.json({ error: 'Unknown resolution.' }, { status: 400 })

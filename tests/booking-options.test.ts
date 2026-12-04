@@ -194,3 +194,20 @@ test('proposal needs the owner; host cannot propose', async () => {
   ;(globalThis as any).__admin = { userId: 'h', role: 'staff', email: 'h@example.test', displayName: 'Ice' }
   assert.equal((await call(propose.POST, 'POST', { bookingId: 'b2', newEventId: other.id })).status, 403)
 })
+
+test('propose one new date to everyone on the night (and to van 2 only, which closes van 2)', async () => {
+  ;(globalThis as any).__admin = { userId: 'o', role: 'owner', email: 'o@example.test', displayName: 'Guide' }
+  const r = await call(vans.POST, 'POST', { action: 'propose_all', scope: 'van2', targetEventId: other.id, message: 'Sorry!' })
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  assert.deepEqual(r.json.sent.sort(), ['Ann Two', 'Bo Three'])
+  assert.deepEqual(r.json.ota.map((o: any) => o.name), ['Otto'])
+  assert.equal(night.van2_state, 'closed')
+  const opts = db.tables.booking_options
+  assert.ok(opts.every((o) => o.reason === 'date_proposal' && o.proposed_event_id === other.id && o.event_id === night.id && o.owner_message === 'Sorry!'))
+  // Whole night afterwards: the two van-2 guests already have an open choice → skipped; van 1 guest gets it.
+  const all = await call(vans.POST, 'POST', { action: 'propose_all', scope: 'night', targetEventId: other.id })
+  assert.deepEqual([all.json.sent, all.json.skipped.length], [['Van One'], 2])
+  const view = await call(vans.GET, 'GET')
+  assert.ok(view.json.options.every((o: any) => o.proposed?.event_date === other.event_date))
+  assert.equal((await call(vans.POST, 'POST', { action: 'propose_all', scope: 'night', targetEventId: night.id })).status, 400)
+})

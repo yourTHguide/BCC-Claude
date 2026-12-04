@@ -21,6 +21,20 @@ export default function VanPanel({ eventId }: { eventId: string }) {
   const [note, setNote] = useState('')
   const [ota, setOta] = useState<any[]>([])
   const [hostNames, setHostNames] = useState<string[]>([])
+  // "Propose one new night to everyone" (night or van 2).
+  const [propOpen, setPropOpen] = useState(false)
+  const [propDate, setPropDate] = useState('')
+  const [propEvents, setPropEvents] = useState<any[] | null>(null)
+  const [propEventId, setPropEventId] = useState('')
+  const [propMsg, setPropMsg] = useState('')
+  async function pickPropDate(date: string) {
+    setPropDate(date); setPropEventId(''); setPropEvents(null)
+    if (!date) return
+    const r = await fetch(`/api/admin/dashboard/events?start=${date}&end=${date}`).catch(() => null)
+    const evs = ((r ? await r.json().catch(() => ({})) : {}).events ?? []).filter((e: any) => e.id !== eventId)
+    setPropEvents(evs)
+    if (evs.length) setPropEventId(evs[0].id)
+  }
   useEffect(() => {
     fetch('/api/admin/hosts').then((r) => (r.ok ? r.json() : null)).then((j) => {
       const names = (j?.hosts ?? []).map((h: any) => (h.displayName ?? '').trim()).filter(Boolean)
@@ -40,6 +54,11 @@ export default function VanPanel({ eventId }: { eventId: string }) {
     const json = res ? await res.json().catch(() => ({})) : { error: 'Connection problem' }
     setBusy(false)
     if (!res?.ok) setError(json.error || 'Could not save.')
+    else if (json.sent && (body as any).action === 'propose_all') {
+      setNote(`New date emailed to ${json.sent.length} guest(s)${json.failed?.length ? `. Not emailed: ${json.failed.join(', ')} — use Copy link / WhatsApp below` : ''}${json.skipped?.length ? `. Skipped: ${json.skipped.join(', ')}` : ''}.`)
+      setOta(json.ota ?? [])
+      setPropOpen(false)
+    }
     else if (json.sent) {
       setNote(`Options emailed to ${json.sent.length} guest(s)${json.failed?.length ? `. Not emailed: ${json.failed.join(', ')} — use Copy link / WhatsApp below` : ''}${json.skipped?.length ? `. ${json.skipped.length} already had them` : ''}.`)
       setOta(json.ota ?? [])
@@ -104,16 +123,37 @@ export default function VanPanel({ eventId }: { eventId: string }) {
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
             <button disabled={busy} style={pill(false)} onClick={() => post({ action: 'send_options', reason: 'night_short' }, 'The night won’t run. Email every website guest a choice of full refund, new date or credit?')}>Night won’t run → send options</button>
             {s?.van2 && s.van2.guests > 0 && <button disabled={busy} style={pill(false)} onClick={() => post({ action: 'send_options', reason: 'van2_short' }, 'Van 2 won’t run. Close van 2 and email its website guests a choice of full refund, new date or credit?')}>Van 2 won’t run → send options</button>}
+            <button disabled={busy} style={pill(propOpen)} onClick={() => setPropOpen((o) => !o)}>Propose a new date to everyone</button>
           </div>
+          {propOpen && (
+            <div style={{ marginTop: '8px', padding: '10px', borderRadius: '10px', background: 'rgba(255,255,255,0.03)', display: 'grid', gap: '8px' }}>
+              <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.65)' }}>Every website guest gets one email: <b>accept this night</b> (moved at once), <b>keep it as credit</b>, or <b>full refund</b> (you approve). No answer in 48 h → credit.</div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <input type="date" value={propDate} onChange={(e) => pickPropDate(e.target.value)} style={{ height: '34px', borderRadius: '8px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#fff', padding: '0 8px', fontFamily: 'Inter, sans-serif', minWidth: 0, maxWidth: '100%' }} />
+                {propEvents && propEvents.length > 0 && (
+                  <select value={propEventId} onChange={(e) => setPropEventId(e.target.value)} style={{ height: '34px', borderRadius: '8px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#fff', padding: '0 8px', fontFamily: 'Inter, sans-serif', maxWidth: '100%' }}>
+                    {propEvents.map((ev: any) => <option key={ev.id} value={ev.id}>{ev.night_name}{ev.is_open ? '' : ' (off)'}</option>)}
+                  </select>
+                )}
+              </div>
+              {propDate && propEvents && propEvents.length === 0 && <div style={{ fontSize: '12px', color: '#FCD34D' }}>No night on that date — add it in the calendar first.</div>}
+              <textarea rows={2} value={propMsg} onChange={(e) => setPropMsg(e.target.value)} maxLength={1000} placeholder="Message to guests (optional) — e.g. why we need to move"
+                style={{ borderRadius: '8px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#fff', padding: '8px', fontFamily: 'Inter, sans-serif', fontSize: '13px' }} />
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <button disabled={busy || !propEventId} style={pill(true)} onClick={() => post({ action: 'propose_all', scope: 'night', targetEventId: propEventId, message: propMsg || null }, `Email every website guest on this night the new date ${propDate}?`)}>Send to whole night</button>
+                {s?.van2 && s.van2.guests > 0 && <button disabled={busy || !propEventId} style={pill(false)} onClick={() => post({ action: 'propose_all', scope: 'van2', targetEventId: propEventId, message: propMsg || null }, `Van 2 won’t run. Close van 2 and email its website guests the new date ${propDate}?`)}>Send to van 2 only</button>}
+              </div>
+            </div>
+          )}
           {note && <p style={{ fontSize: '12px', color: '#6EE7B7', margin: '6px 0 0' }}>{note}</p>}
           {ota.length > 0 && <p style={{ fontSize: '12px', color: '#FCD34D', margin: '4px 0 0' }}>Handle on the platform (OTA): {ota.map((o: any) => `${o.name} (${o.source}, ${o.quantity})`).join(', ')}</p>}
           {(d.options ?? []).length > 0 && (
             <div style={{ marginTop: '8px', display: 'grid', gap: '6px' }}>
               {d.options.map((o: any) => (
                 <div key={o.id} style={{ fontSize: '12px', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', padding: '8px' }}>
-                  <b>{o.guestName}</b> · {o.quantity} · ฿{Math.round(o.totalPaid).toLocaleString()} · <span style={{ color: 'rgba(255,255,255,0.55)' }}>{o.reason === 'van2_short' ? 'van 2' : 'night'}</span>
+                  <b>{o.guestName}</b> · {o.quantity} · ฿{Math.round(o.totalPaid).toLocaleString()} · <span style={{ color: 'rgba(255,255,255,0.55)' }}>{o.reason === 'van2_short' ? 'van 2' : o.reason === 'date_proposal' ? `new date${o.proposed ? ` ${o.proposed.event_date}` : ''}` : 'night'}</span>
                   <div style={{ marginTop: '2px', color: o.status === 'resolved' ? '#6EE7B7' : o.choice ? '#93C5FD' : 'rgba(255,255,255,0.55)' }}>
-                    {o.status === 'resolved' ? `✓ ${o.resolution}${o.credit ? ` · credit ${o.credit.status === 'active' ? `฿${(o.credit.amount - o.credit.used_amount).toLocaleString()} left` : o.credit.status}` : ''}` : o.choice === 'refund' ? 'Chose: full refund' : o.choice === 'move' ? `Chose: move${o.preferred ? ` → ${o.preferred.event_date} ${o.preferred.night_name}` : o.preferred_date ? ` → ${o.preferred_date} (no night yet — created OFF on approval)` : ''}${o.preference_note ? ` · “${o.preference_note}”` : ''}` : o.choice === 'credit' ? 'Chose: credit' : `Waiting for their choice${o.reminder_sent_at ? ' (reminded)' : ''} · credit after 48 h`}
+                    {o.status === 'resolved' ? `✓ ${o.resolution}${o.credit ? ` · credit ${o.credit.status === 'active' ? `฿${(o.credit.amount - o.credit.used_amount).toLocaleString()} left` : o.credit.status}` : ''}` : o.choice === 'refund' ? 'Chose: full refund' : o.choice === 'accept' ? 'Accepted the new date' : o.choice === 'move' ? `Chose: move${o.preferred ? ` → ${o.preferred.event_date} ${o.preferred.night_name}` : o.preferred_date ? ` → ${o.preferred_date} (no night yet — created OFF on approval)` : ''}${o.preference_note ? ` · “${o.preference_note}”` : ''}` : o.choice === 'credit' ? 'Chose: credit' : `Waiting for their choice${o.reminder_sent_at ? ' (reminded)' : ''} · credit after 48 h`}
                   </div>
                   {o.credit?.status === 'active' && o.credit.amount - o.credit.used_amount > 0 && (
                     <button disabled={busy} style={{ ...pill(false), marginTop: '6px' }} onClick={async () => {
