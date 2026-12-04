@@ -117,7 +117,7 @@ export async function sendOptions(db: SupabaseClient, eventId: string, reason: O
 // Propose a new date to one website guest (owner, from the Bookings tab).
 // The guest accepts it (moved at once), keeps it as credit (at once) or asks
 // for a full refund (the owner approves, as with the other options).
-export async function proposeDate(db: SupabaseClient, input: { bookingId: string; targetEventId: string; message?: string | null }) {
+export async function proposeDate(db: SupabaseClient, input: { bookingId: string; targetEventId: string; message?: string | null; fromEventId?: string | null }) {
   const { data: bk } = await db.from('bookings').select('*').eq('id', input.bookingId).maybeSingle()
   const b = bk as any
   if (!b) return { status: 404, error: 'Booking not found.' }
@@ -132,7 +132,7 @@ export async function proposeDate(db: SupabaseClient, input: { bookingId: string
   if (guestId && !b.guest_id) await db.from('bookings').update({ guest_id: guestId }).eq('id', b.id)
   const message = String(input.message ?? '').trim().slice(0, 1000) || null
   const { data: row, error } = await db.from('booking_options').insert({
-    booking_id: b.id, guest_id: guestId, event_id: b.event_id ?? target.id, reason: 'date_proposal', token: newToken(), sent_at: new Date().toISOString(),
+    booking_id: b.id, guest_id: guestId, event_id: input.fromEventId ?? b.event_id ?? target.id, reason: 'date_proposal', token: newToken(), sent_at: new Date().toISOString(),
     proposed_event_id: target.id, owner_message: message,
   }).select('*').single()
   if (error?.code === '23505') return { status: 409, error: 'This guest already has an open choice waiting — see the night’s Vans box.' }
@@ -141,6 +141,26 @@ export async function proposeDate(db: SupabaseClient, input: { bookingId: string
   await logActivity(db, guestId, 'option_sent', b.id, { reason: 'date_proposal', to: target.event_date, email: mail })
   if (mail !== 'sent') return { status: 200, ok: true, email: mail, link: optionLink((row as any).token) }
   return { status: 200, ok: true, email: mail, link: optionLink((row as any).token) }
+}
+
+// The same new night proposed to every website guest of a night (or van 2).
+export async function proposeDateToNight(db: SupabaseClient, eventId: string, scope: 'night' | 'van2', targetEventId: string, message?: string | null) {
+  const d = await loadVanNight(db, eventId)
+  if (!d) throw new Error('Night not found')
+  if (targetEventId === d.event.id) return { status: 400, error: 'Pick a different night to propose.' }
+  const parties = scope === 'van2' ? [...d.split.van2, ...d.split.over] : [...d.split.van1, ...d.split.van2, ...d.split.over]
+  const ota = parties.filter((p) => p.table === 'ota_bookings').map((p) => ({ id: p.id, name: p.name, source: p.source, quantity: p.quantity }))
+  const sent: string[] = [], failed: string[] = [], skipped: string[] = []
+  const { data: rows } = await db.from('bookings').select('id, guest_name').in('id', parties.filter((p) => p.table === 'bookings').map((p) => p.id))
+  for (const b of (rows ?? []) as any[]) {
+    const r: any = await proposeDate(db, { bookingId: b.id, targetEventId, message, fromEventId: d.event.id })
+    const who = b.guest_name ?? 'Guest'
+    if (r.status === 409 && /open choice/.test(r.error ?? '')) skipped.push(`${who}: already has an open choice`)
+    else if (r.status !== 200) return { status: r.status, error: r.error, sent, failed, skipped, ota }
+    else if (r.email === 'sent') sent.push(who)
+    else failed.push(`${who} (${r.email === 'no_email' ? 'no email' : 'email not sent'})`)
+  }
+  return { status: 200, sent, failed, skipped, ota }
 }
 
 // The guest's choice from their personal page.
