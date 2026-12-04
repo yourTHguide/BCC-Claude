@@ -21,7 +21,7 @@ export class FakeDb {
     bnt_waitlist: [], bnt_waitlist_announcements: [], bnt_waitlist_deliveries: [],
     bnt_experience_inquiries: [], bnt_contact_messages: [],
     bokun_bookings: [], bokun_sync_runs: [], bokun_sync_log: [], host_invites: [], admin_users: [], booking_attendees: [], product_content: [],
-    host_reports: [], host_expenses: [], expenses: [], van_reminders: [], guests: [], guest_activity: [], booking_options: [], guest_credits: [], guest_login_codes: [], guest_sessions: [], review_requests: [], booking_change_requests: [], night_joins: [],
+    host_reports: [], host_expenses: [], expenses: [], van_reminders: [], guests: [], guest_activity: [], booking_options: [], guest_credits: [], guest_login_codes: [], guest_sessions: [], review_requests: [], booking_change_requests: [], night_joins: [], academy_sections: [], academy_lessons: [], academy_progress: [], venue_counts: [],
   }
   failRules: FailRule[] = []
   from(table: string) {
@@ -161,7 +161,8 @@ export class Builder implements PromiseLike<any> {
       const items = Array.isArray(this.payload) ? this.payload : [this.payload]
       const key = this.conflictKey ?? 'id'
       for (const it of items) {
-        const hit = this.db.tables[this.table].find((r) => r[key] === it[key])
+        const keys = key.split(',').map((k) => k.trim())
+        const hit = this.db.tables[this.table].find((r) => keys.every((k) => r[k] === it[k]))
         if (hit) Object.assign(hit, it)
         else this.db.insertRow(this.table, { ...(DEFAULTS[this.table] ?? {}), ...it })
       }

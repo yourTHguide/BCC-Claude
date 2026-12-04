@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { ACADEMY_FOR_HOSTS } from '@/lib/features'
 import HostInvites from './HostInvites'
 import { MyEarnings, ReportsDue, useHostMoney } from './HostEarnings'
 
@@ -89,6 +90,7 @@ export default function HostEventsPage() {
         <h1 style={{ fontSize: '20px', margin: '0 0 6px' }}>
           {viewer?.displayName ? `Hi ${viewer.displayName} — your nights` : 'Your Events'}
         </h1>
+        {ACADEMY_FOR_HOSTS && <Link href="/dashboard/host/academy" style={{ display: 'inline-flex', alignItems: 'center', height: '34px', padding: '0 14px', borderRadius: '999px', border: '1px solid rgba(255,255,255,0.18)', color: '#fff', textDecoration: 'none', fontSize: '13px', fontWeight: 600, marginBottom: '12px' }}>📚 Host Academy</Link>}
         <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.50)', marginBottom: '16px' }}>
           Tap one of your nights below to open its <b>Brief</b>, <b>Guests</b>, <b>Expenses</b> and <b>Report</b>.
         </p>

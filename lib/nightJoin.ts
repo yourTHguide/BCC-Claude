@@ -64,6 +64,9 @@ export function nameScore(input: string, candidate: string): number {
   if (ratio >= 0.8) return ratio * 0.95                           // typos: "Jon Smyth" / "John Smith"
   if (ta.length === 1 && tb.includes(ta[0]) && ta[0].length >= 3) return 0.75   // first name only
   if (tb.length === 1 && ta.includes(tb[0]) && tb[0].length >= 3) return 0.75
+  // First name only, one letter off ("Jon" / "John Smith") — accepted only if
+  // nobody else on that night is close.
+  if (ta.length === 1 && ta[0].length >= 3 && lev(ta[0], tb[0]) === 1) return 0.7
   return 0
 }
 
@@ -77,12 +80,12 @@ export function pickMatch(input: { name: string; email: string | null }, cands: 
   const scored = cands.map((c) => ({ c, s: nameScore(input.name, c.name) })).filter((x) => x.s > 0).sort((x, y) => y.s - x.s)
   if (!scored.length) return null
   const best = scored[0]
-  if (best.s < 0.75) return null
+  if (best.s < 0.7) return null
   // Ambiguous if another, differently-named booking scores about as well.
   // (The same person in our copy and in Bókun is not a second booking.)
   const rivals = scored.filter((x) => x.s >= best.s - 0.1 && normName(x.c.name) !== normName(best.c.name))
   if (rivals.length) return null
-  if (best.s < 0.85 && scored.filter((x) => x.s >= 0.7 && normName(x.c.name) !== normName(best.c.name)).length) return null
+  if (best.s < 0.85 && scored.filter((x) => x.s >= 0.6 && normName(x.c.name) !== normName(best.c.name)).length) return null
   return best.c
 }
 

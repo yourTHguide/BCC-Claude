@@ -1,7 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { needsReport } from '@/lib/hostPayout'
+import { ACADEMY_FOR_HOSTS } from '@/lib/features'
 
 // The host's Brief for one night: what they need before and during the crawl.
 // Every item shows, set or not, so the host can see what is still missing.
@@ -33,6 +34,26 @@ export default function HostBrief({ event, headcount, onTab, expenseCount = 0, r
     onChanged?.()
   }
   const route = ['venue1', 'venue2', 'venue3', 'venue4'].map((k) => event.venueRoute?.[k]).filter(Boolean) as string[]
+  const routeKeys = ['venue1', 'venue2', 'venue3', 'venue4'].filter((k) => event.venueRoute?.[k])
+  // Guests at each venue (what we settle with the venue). Hosts aren't counted.
+  const [vc, setVc] = useState<{ open: boolean; counts: Record<string, { guests: number; at: string }> } | null>(null)
+  const [vcErr, setVcErr] = useState('')
+  useEffect(() => {
+    fetch(`/api/admin/host/events/${event.id}/venues`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then(setVc).catch(() => {})
+  }, [event.id])
+  async function setCount(key: string, guests: number) {
+    if (!vc || guests < 0) return
+    setVcErr('')
+    setVc({ ...vc, counts: { ...vc.counts, [key]: { guests, at: new Date().toISOString() } } })
+    const r = await fetch(`/api/admin/host/events/${event.id}/venues`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ venueKey: key, guests }) }).catch(() => null)
+    if (!r?.ok) setVcErr('Not saved — check your connection and tap again.')
+  }
+  const startFor = (i: number) => {
+    for (let j = i - 1; j >= 0; j--) { const c = vc?.counts[routeKeys[j]]; if (c) return c.guests }
+    return headcount.checkedIn
+  }
+  const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Bangkok' })
+  const stepBtn = { width: '34px', height: '34px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)', background: 'transparent', color: '#fff', fontSize: '18px', lineHeight: 1, cursor: 'pointer', fontFamily: 'inherit' }
   const phone = phoneOf(event.vanOrTaxiContact)
   const start = time12(event.startTime)
 
@@ -75,16 +96,37 @@ export default function HostBrief({ event, headcount, onTab, expenseCount = 0, r
 
       <div style={card}>
         <p style={head}>Route</p>
+        {route.length > 0 && <p style={{ fontSize: '12px', lineHeight: 1.5, color: 'rgba(255,255,255,0.65)', margin: '-2px 0 6px' }}>{vc?.open === false ? 'Guest counts open on the night.' : 'Count heads when you arrive at each bar — this is the number we settle with the venue. Guests only, not hosts.'}</p>}
         {route.length ? (
           <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {route.map((v, i) => (
               <li key={i} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '7px 0', borderTop: i ? '1px solid rgba(255,255,255,0.06)' : 'none' }}>
                 <span style={{ width: '24px', height: '24px', borderRadius: '50%', background: '#EA003A', display: 'grid', placeItems: 'center', fontSize: '12px', fontWeight: 700, flexShrink: 0 }}>{i + 1}</span>
-                <span style={{ fontSize: '15px' }}>{v}</span>
+                <span style={{ fontSize: '15px', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{v}</span>
+                {vc?.open && (() => {
+                  const key = routeKeys[i]
+                  const c = vc.counts[key]
+                  return c ? (
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                      <button type="button" aria-label={`One fewer guest at ${v}`} onClick={() => setCount(key, c.guests - 1)} disabled={c.guests <= 0} style={stepBtn}>–</button>
+                      <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: '34px' }}>
+                        <b style={{ fontSize: '17px' }}>{c.guests}</b>
+                        <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)' }}>✓ {hhmm(c.at)}</span>
+                      </span>
+                      <button type="button" aria-label={`One more guest at ${v}`} onClick={() => setCount(key, c.guests + 1)} style={stepBtn}>+</button>
+                    </span>
+                  ) : (
+                    <button type="button" onClick={() => setCount(key, startFor(i))}
+                      style={{ flexShrink: 0, height: '34px', padding: '0 10px', borderRadius: '8px', border: '1px dashed rgba(255,255,255,0.3)', background: 'transparent', color: '#fff', fontSize: '12px', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                      Arrived · {startFor(i)}
+                    </button>
+                  )
+                })()}
               </li>
             ))}
           </ol>
         ) : <p style={missing}>Not set yet.</p>}
+        {vcErr && <p role="alert" style={{ fontSize: '12px', color: '#FCA5A5', margin: '6px 0 0' }}>{vcErr}</p>}
         {event.venueRoute?.backup && <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.65)', margin: '8px 0 0' }}>Backup: {event.venueRoute.backup}</p>}
         {event.venueRoute?.notes && <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.65)', margin: '4px 0 0' }}>Route notes: {event.venueRoute.notes}</p>}
       </div>
@@ -103,6 +145,14 @@ export default function HostBrief({ event, headcount, onTab, expenseCount = 0, r
           </>
         ) : <p style={missing}>Not set yet.</p>}
       </div>
+
+      {ACADEMY_FOR_HOSTS && <div style={{ borderRadius: '12px', padding: '2px', background: 'linear-gradient(135deg,#EA003A,#820065)', marginBottom: '10px' }}>
+        <div style={{ borderRadius: '10px', background: '#1A0015', padding: '12px', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+          <p style={{ ...head, gridColumn: '1 / -1', margin: 0, color: '#FF5C85' }}>Need help right now?</p>
+          <a href="/dashboard/host/academy?k=situations" style={{ ...btn, height: '56px', flexDirection: 'column', gap: 0, border: '1px solid rgba(234,0,58,0.5)', background: 'rgba(234,0,58,0.14)', color: '#fff' }}>🆘 Situations</a>
+          <a href="/dashboard/host/academy?k=icebreakers" style={{ ...btn, height: '56px', flexDirection: 'column', gap: 0, border: '1px solid rgba(255,255,255,0.15)', color: '#fff' }}>🎲 Icebreakers</a>
+        </div>
+      </div>}
 
       {event.specialNotes && (
         <div style={card}>
