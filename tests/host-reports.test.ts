@@ -256,3 +256,26 @@ test('owner waives a host report: no report due any more, fee can be set and pai
   assert.deepEqual((await call(earnings.GET, 'GET')).json.nights.map((n: any) => n.state), ['paid'])
   assert.equal((await call(review.POST, 'POST', { action: 'waive_report', hostName: 'Ice' })).status, 403)
 })
+
+test('an expense can carry several receipts (each uploaded on its own), up to 5', async () => {
+  const r = await call(expenses.POST, 'POST', expenseForm({ file: { type: 'image/jpeg', bytes: 1000 } }))
+  assert.equal(r.status, 201)
+  const id = r.json.id
+  const more = () => { const fd = new FormData(); fd.set('addTo', id); fd.set('receipt', new File([new Uint8Array(500)], 'r', { type: 'image/png' })); return fd }
+  for (let i = 0; i < 4; i++) assert.equal((await call(expenses.POST, 'POST', more())).status, 200)
+  assert.equal((await call(expenses.POST, 'POST', more())).status, 409, 'max 5')
+  const exp = db.tables.host_expenses[0]
+  assert.equal(exp.extra_receipts.length, 4)
+  const n = await call(night.GET, 'GET')
+  assert.equal(n.json.expenses[0].receipts, 5)
+  const third = await call(expenses.GET, 'GET', undefined, `http://localhost/x?receipt=${id}&n=2`)
+  assert.equal(third.status, 307)
+  assert.ok(third.headers.get('location')!.includes(exp.extra_receipts[1]))
+  // Another host can't add to it.
+  ;(globalThis as any).__admin = BOOM
+  assert.equal((await call(expenses.POST, 'POST', more())).status, 403)
+  // Removing the expense removes every receipt.
+  ;(globalThis as any).__admin = ICE
+  assert.equal((await call(expenses.DELETE, 'DELETE', { id })).status, 200)
+  assert.equal(Object.keys(db.files).filter((k) => k.startsWith('host-receipts/')).length, 0)
+})

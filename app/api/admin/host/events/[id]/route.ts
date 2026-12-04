@@ -68,7 +68,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     loadDoorGuests(supabase, event.event_date, event.night_slug),
     supabase
       .from('host_expenses')
-      .select('id, host_name, category, note, amount, receipt_path, status, review_note, created_at')
+      .select('id, host_name, category, note, amount, receipt_path, extra_receipts, status, review_note, created_at')
       .eq('event_id', event.id)
       .order('created_at', { ascending: true }),
     supabase.from('host_reports').select('status, submitted_at').eq('event_id', event.id).eq('host_user_id', auth.admin.userId).maybeSingle(),
@@ -101,7 +101,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     headcount: { total: totalGuests, checkedIn: checkedInGuests },
     expenses: (expenses ?? []).map((e: any) => ({
       id: e.id, hostName: e.host_name, category: e.category, note: e.note, amount: e.amount,
-      hasReceipt: !!e.receipt_path, status: e.status, reviewNote: e.review_note, createdAt: e.created_at,
+      hasReceipt: !!e.receipt_path, receipts: (e.receipt_path ? 1 : 0) + (e.extra_receipts ?? []).length, status: e.status, reviewNote: e.review_note, createdAt: e.created_at,
     })),
     report: { status: (report as any)?.status ?? 'none', submittedAt: (report as any)?.submitted_at ?? null, canStart: event.event_date <= bangkokToday() },
   })
