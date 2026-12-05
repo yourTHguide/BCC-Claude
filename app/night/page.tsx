@@ -204,7 +204,7 @@ export default function NightPage() {
               <div style={{ borderRadius: '14px', background: '#1A0015', padding: '18px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <p style={{ margin: 0, fontSize: '17px', fontWeight: 700 }}>📲 Your group chat is open, {s.name.split(' ')[0]}</p>
                 <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.8)' }}>Updates, photos and the quickest way to reach your host tonight. Your host is already inside — say hi!</p>
-                <a href={s.groupLink} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '54px', borderRadius: '12px', background: gradient, color: '#fff', textDecoration: 'none', fontSize: '16px', fontWeight: 700 }}>Join the WhatsApp group</a>
+                <a href={s.groupLink} target="_blank" rel="noopener noreferrer" onClick={() => { fetch('/api/night', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'joined' }) }).catch(() => {}) }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '54px', borderRadius: '12px', background: gradient, color: '#fff', textDecoration: 'none', fontSize: '16px', fontWeight: 700 }}>Join the WhatsApp group</a>
               </div>
             </div>
             {s.meetUp && (

@@ -39,12 +39,12 @@ export default function WhatsAppListPage() {
     load()
   }
 
-  const unsent = d?.matched?.filter((m: any) => !m.sentAt) ?? []
+  const unsent = d?.matched?.filter((m: any) => !m.sentAt && !m.joinedAt && !m.sawJoinAt) ?? []
   return (
     <div className="min-h-screen bg-bg-primary px-4 py-6 font-inter text-white">
       <div className="mx-auto max-w-2xl space-y-4">
         <div>
-          <h1 className="text-2xl font-bold">📲 WhatsApp list</h1>
+          <h1 className="text-2xl font-bold">📲 Guest check-in</h1>
           <p className="text-sm text-white/60">Guests who left their number on <b>bkkclubcrawl.com/night</b>. Only matched guests get the group link.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -67,18 +67,26 @@ export default function WhatsAppListPage() {
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="text-base font-semibold">Matched ({d.matched.length})</h2>
                 {d.groupLink && unsent.length > 0 && <span className="text-xs text-amber-300">{unsent.length} still to send</span>}
+                {d.matched.length > 0 && <span className="text-xs text-white/50">{d.matched.filter((m: any) => m.joinedAt).length} joined</span>}
               </div>
               {d.matched.length === 0 && <p className="mt-2 text-white/50">Nobody yet.</p>}
               {d.matched.map((m: any) => (
                 <div key={m.id} className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-3">
                   <div className="min-w-0">
-                    <b>{m.name}</b> <span className="text-white/50">· {m.phone}</span>
+                    <b>{m.name}</b>{m.otherNames && <span className="text-white/50"> (also filled in as {m.otherNames})</span>} <span className="text-white/50">· {m.phone}</span>
                     <div className="text-xs text-white/50">Booking: {m.matchedName} ({KIND[m.matchKind] ?? m.matchKind}){m.email ? ` · ${m.email}` : ''}</div>
                   </div>
-                  {m.sentAt ? <span className="text-xs text-emerald-300">✓ Sent</span> : m.waUrl ? (
-                    <a href={m.waUrl} target="_blank" rel="noopener noreferrer" onClick={() => act(m.id, { action: 'sent' }, `Marked ${m.name} as sent.`)}
-                      className="rounded-lg bg-[#25D366] px-3 py-2 text-xs font-semibold text-[#062b14]">Send on WhatsApp</a>
-                  ) : <span className="text-xs text-white/40">Send once the group link is set</span>}
+                  {m.joinedAt ? <span className="text-xs font-semibold text-emerald-300">✓ Joined the group</span>
+                    : m.sentAt ? <span className="text-xs text-emerald-300">✓ Link sent by you</span>
+                    : m.sawJoinAt ? (
+                      <span className="flex flex-col items-end gap-1 text-right">
+                        <span className="text-xs text-sky-300">Saw the Join button on their page</span>
+                        {m.waUrl && <a href={m.waUrl} target="_blank" rel="noopener noreferrer" onClick={() => act(m.id, { action: 'sent' }, `Marked ${m.name} as sent.`)} className="text-xs text-white/60 underline">Send anyway</a>}
+                      </span>
+                    ) : m.waUrl ? (
+                      <a href={m.waUrl} target="_blank" rel="noopener noreferrer" onClick={() => act(m.id, { action: 'sent' }, `Marked ${m.name} as sent.`)}
+                        className="rounded-lg bg-[#25D366] px-3 py-2 text-xs font-semibold text-[#062b14]">Send on WhatsApp</a>
+                    ) : <span className="text-xs text-white/40">Send once the group link is set</span>}
                 </div>
               ))}
             </section>

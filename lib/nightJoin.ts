@@ -151,8 +151,24 @@ export async function submitJoin(db: SupabaseClient, input: { name?: unknown; em
     checks: 1, last_checked_at: now.toISOString(), ...(m ? matchFields(m, now) : { status: 'pending' }),
   }
   if (m && email) row.guest_id = await ensureGuest(db, { email, name, phone }).catch(() => null)
-  const { error } = await db.from('night_joins').insert(row)
-  if (error) return { status: 500, error: 'Couldn’t save — please try again.' }
+  // Same phone, same night: the guest is trying again (often with the
+  // booker's name). Keep ONE entry: a new match wins; an earlier match stays
+  // if this try doesn't match; earlier names are kept for the owner.
+  const { data: same } = await db.from('night_joins').select('*').eq('phone', phone).eq('event_date', date)
+  const prev = ((same ?? []) as any[]).filter((r) => r.status !== 'ignored').sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+  if (prev) {
+    const names = Array.from(new Set([...(String(prev.other_names ?? '').split(' / ').filter(Boolean)), prev.name].filter((n) => n && n !== name)))
+    const keep = !m && prev.status === 'matched'
+    const patch: Record<string, unknown> = {
+      ...row, created_at: prev.created_at, other_names: names.join(' / ') || null,
+      ...(keep ? { status: 'matched', match_kind: prev.match_kind, booking_id: prev.booking_id, bokun_booking_id: prev.bokun_booking_id, event_id: prev.event_id, matched_name: prev.matched_name, matched_at: prev.matched_at } : {}),
+    }
+    const { error } = await db.from('night_joins').update(patch).eq('id', prev.id)
+    if (error) return { status: 500, error: 'Couldn’t save — please try again.' }
+  } else {
+    const { error } = await db.from('night_joins').insert(row)
+    if (error) return { status: 500, error: 'Couldn’t save — please try again.' }
+  }
   return { status: 200, body: await pageState(db, device, now) }
 }
 
@@ -179,9 +195,21 @@ export async function pageState(db: SupabaseClient, device: string | null, now =
   if (r.status === 'pending') return { state: 'checking', name: r.name, date: r.event_date, phone: r.phone }
   if (r.event_date === today) {
     const night = await nightOn(db, r.event_date, r.event_id)
+    if (night?.whatsapp_group_link) {
+      // They can join from their own page now — no need to send it by hand.
+      if (!r.saw_join_at) await db.from('night_joins').update({ saw_join_at: now.toISOString() }).eq('id', r.id)
+    }
     if (night?.whatsapp_group_link) return { state: 'join', name: r.name, date: r.event_date, nightName: night.night_name, groupLink: night.whatsapp_group_link, meetUp: night.meet_up_location ?? null }
   }
   return { state: 'saved', name: r.name, date: r.event_date, phone: r.phone }
+}
+
+// The guest tapped "Join the WhatsApp group" on their page.
+export async function markJoined(db: SupabaseClient, device: string | null, now = new Date()) {
+  if (!device) return
+  const today = bangkokToday(now)
+  const { data } = await db.from('night_joins').select('id, joined_at').eq('device_hash', device).eq('event_date', today).eq('status', 'matched')
+  for (const r of (data ?? []) as any[]) if (!r.joined_at) await db.from('night_joins').update({ joined_at: now.toISOString() }).eq('id', r.id)
 }
 
 // Every 15 minutes (only while something waits): re-check pending entries,
@@ -216,11 +244,32 @@ export async function ownerList(db: SupabaseClient, date: string) {
   const [{ data }, night] = await Promise.all([db.from('night_joins').select('*').eq('event_date', date), nightOn(db, date, null)])
   const rows = ((data ?? []) as any[]).sort((a, b) => a.created_at.localeCompare(b.created_at))
   const link = night?.whatsapp_group_link ?? null
-  const view = (r: any) => ({ id: r.id, name: r.name, email: r.email, phone: r.phone, status: r.status, matchedName: r.matched_name, matchKind: r.match_kind, sentAt: r.sent_at, createdAt: r.created_at, waUrl: link ? waLink(r.phone, waMessage(r.name, link)) : null })
-  const pending = rows.filter((r) => r.status === 'pending')
+  // Older data may hold the same guest twice (same phone): show them once.
+  const byPhone = new Map<string, any>()
+  for (const r of rows.filter((x) => x.status !== 'ignored')) {
+    const k = r.phone
+    const cur = byPhone.get(k)
+    if (!cur) { byPhone.set(k, { ...r }); continue }
+    const best = cur.status === 'matched' || r.status !== 'matched' ? cur : { ...r }
+    const other = best === cur ? r : cur
+    best.other_names = Array.from(new Set([...(String(best.other_names ?? '').split(' / ')), other.name, ...(String(other.other_names ?? '').split(' / '))].filter((n) => n && n !== best.name))).join(' / ')
+    best.joined_at = best.joined_at ?? other.joined_at
+    best.saw_join_at = best.saw_join_at ?? other.saw_join_at
+    best.sent_at = best.sent_at ?? other.sent_at
+    best.ids = [...(cur.ids ?? [cur.id]), r.id]
+    byPhone.set(k, best)
+  }
+  const list = Array.from(byPhone.values())
+  // Joined (tapped Join on their page) › sent by you › saw Join › needs sending.
+  const view = (r: any) => ({
+    id: r.id, ids: r.ids ?? [r.id], name: r.name, otherNames: r.other_names || null, email: r.email, phone: r.phone, status: r.status, matchedName: r.matched_name, matchKind: r.match_kind,
+    sentAt: r.sent_at, joinedAt: r.joined_at ?? null, sawJoinAt: r.saw_join_at ?? null, createdAt: r.created_at,
+    waUrl: link ? waLink(r.phone, waMessage(r.name, link)) : null,
+  })
+  const pending = list.filter((r) => r.status === 'pending')
   return {
     date, nightName: night?.night_name ?? null, groupLink: link,
-    matched: rows.filter((r) => r.status === 'matched').map(view),
+    matched: list.filter((r) => r.status === 'matched').map(view),
     pending: pending.map(view),
     candidates: pending.length ? (await candidatesFor(db, date, { bokun: false })).map((c) => ({ kind: c.kind, id: c.id, name: c.name })) : [],
   }
@@ -255,10 +304,11 @@ export async function ownerAction(db: SupabaseClient, input: { id: string; actio
 // waiting for the link once the group exists.
 export async function joinTodos(db: SupabaseClient, now = new Date()) {
   const today = bangkokToday(now)
-  const { data } = await db.from('night_joins').select('status, sent_at, event_date').eq('event_date', today)
+  const { data } = await db.from('night_joins').select('status, sent_at, joined_at, saw_join_at, phone, event_date').eq('event_date', today)
   const rows = (data ?? []) as any[]
   const pending = bangkokHour(now) >= OWNER_CHECK_HOUR ? rows.filter((r) => r.status === 'pending').length : 0
   const night = rows.length ? await nightOn(db, today, null) : null
-  const toSend = night?.whatsapp_group_link ? rows.filter((r) => r.status === 'matched' && !r.sent_at).length : 0
+  const phones = new Set<string>()
+  const toSend = night?.whatsapp_group_link ? rows.filter((r) => r.status === 'matched' && !r.sent_at && !r.joined_at && !r.saw_join_at && !phones.has(r.phone) && phones.add(r.phone)).length : 0
   return { today, pending, toSend }
 }

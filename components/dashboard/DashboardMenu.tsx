@@ -20,7 +20,7 @@ const LINKS: [string, string][] = [
   ['/dashboard/reports', '📝 Reports'],
   ['/dashboard/academy', '📚 Academy'],
   ['/dashboard/requests', '🔁 Requests'],
-  ['/dashboard/whatsapp', '📲 WhatsApp list'],
+  ['/dashboard/whatsapp', '📲 Guest check-in'],
   ['/dashboard/commissions', '💸 Commission'],
   ['/dashboard/host', '🎤 Host view'],
   ['/dashboard/team', '👥 Team'],

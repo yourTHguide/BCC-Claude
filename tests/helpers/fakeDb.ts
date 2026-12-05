@@ -64,7 +64,7 @@ const DEFAULTS: Record<string, Row> = {
   guest_login_codes: { attempts: 0, used_at: null },
   guest_sessions: { revoked_at: null },
   booking_change_requests: { status: 'pending', resolved_at: null, resolved_note: null },
-  night_joins: { sent_at: null, event_id: null, email: null, checks: 0 },
+  night_joins: { sent_at: null, event_id: null, email: null, checks: 0, joined_at: null, saw_join_at: null, other_names: null },
 }
 
 export class Builder implements PromiseLike<any> {

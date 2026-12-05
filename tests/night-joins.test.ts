@@ -136,3 +136,27 @@ test('first name only, surname only, or a one-letter slip match when only one bo
   assert.equal(nj.pickMatch({ name: 'Jon', email: null }, [...night, c('Joan Brown')]), null)
   assert.equal(nj.pickMatch({ name: 'Peter', email: null }, night), null)
 })
+
+test('same phone filling in twice is one entry; joined / saw Join tracked; owner sees who still needs the link', async () => {
+  // First try with their own name: no match. Second with the booker's: match.
+  const a = await post({ name: 'Denesse Banal', code: '+65', phone: '88298424', date: future })
+  assert.equal(a.json.state, 'checking')
+  const b = await post({ name: 'John Smith', code: '+65', phone: '88298424', date: future }, a.cookie)
+  assert.equal(b.json.state, 'saved')
+  assert.equal(db.tables.night_joins.length, 1)
+  assert.deepEqual([db.tables.night_joins[0].name, db.tables.night_joins[0].other_names, db.tables.night_joins[0].status], ['John Smith', 'Denesse Banal', 'matched'])
+  // A later try that doesn't match keeps the match.
+  await post({ name: 'Dee', code: '+65', phone: '88298424', date: future }, a.cookie)
+  assert.deepEqual([db.tables.night_joins.length, db.tables.night_joins[0].status, db.tables.night_joins[0].matched_name], [1, 'matched', 'John Smith'])
+
+  // On the night with the group link: they see Join (recorded), then tap it.
+  night.event_date = today; db.tables.night_joins[0].event_date = today; db.tables.bookings[0].event_date = today
+  night.whatsapp_group_link = 'https://chat.whatsapp.com/abc'
+  assert.equal((await get(a.cookie)).state, 'join')
+  assert.ok(db.tables.night_joins[0].saw_join_at)
+  const res: Response = await api.POST(new NextRequest('http://x/api/night', { method: 'POST', headers: { 'content-type': 'application/json', cookie: `bcc_night=${a.cookie}` }, body: JSON.stringify({ action: 'joined' }) }))
+  assert.equal(res.status, 200)
+  assert.ok(db.tables.night_joins[0].joined_at)
+  const l = await (await owner.GET(new NextRequest(`http://x/api/admin/night-joins?date=${today}`))).json()
+  assert.deepEqual([l.matched.length, !!l.matched[0].joinedAt, l.matched[0].otherNames], [1, true, 'Denesse Banal / John Smith'])
+})

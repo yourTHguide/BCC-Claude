@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServiceSupabase } from '@/lib/supabase'
-import { DEVICE_COOKIE, deviceHash, newDeviceToken, pageState, submitJoin } from '@/lib/nightJoin'
+import { DEVICE_COOKIE, deviceHash, markJoined, newDeviceToken, pageState, submitJoin } from '@/lib/nightJoin'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +14,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
+  // { action: 'joined' } — the guest tapped "Join the WhatsApp group".
+  if (body?.action === 'joined') {
+    await markJoined(getServiceSupabase(), deviceHash(req.cookies?.get(DEVICE_COOKIE)?.value))
+    return NextResponse.json({ ok: true })
+  }
   let token = req.cookies?.get(DEVICE_COOKIE)?.value ?? null
   if (!deviceHash(token)) token = newDeviceToken()
   const r = await submitJoin(getServiceSupabase(), body, deviceHash(token)!)
