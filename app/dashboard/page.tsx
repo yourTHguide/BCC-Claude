@@ -938,7 +938,18 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
                   </p>
                   {attendeeLine(b) && <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.6)', marginTop:'2px' }}>Guests: {attendeeLine(b)}</p>}
                 </div>
-                <p style={{ fontWeight:600, fontSize:'14px', color:'#fff' }}>฿{b.total_paid.toLocaleString()}</p>
+                <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
+                  <p style={{ fontWeight:600, fontSize:'14px', color:'#fff', margin:0 }}>฿{b.total_paid.toLocaleString()}</p>
+                  <button title="Change number of guests" onClick={async () => {
+                    const n = prompt(`How many guests for ${b.guest_name || 'this booking'}? (now ${b.quantity}) — the amount paid doesn't change.`, String(b.quantity))
+                    if (n === null) return
+                    const reason = prompt('Reason (optional) — e.g. “+1 friend, paid cash on the night”') ?? ''
+                    const res = await fetch('/api/admin/booking-tickets', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ bookingId: b.id, quantity: Number(n), reason }) }).catch(() => null)
+                    const j = res ? await res.json().catch(() => ({})) : { error: 'Connection problem' }
+                    if (!res?.ok) alert(j.error || 'Could not save.')
+                    loadDetail()
+                  }} style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Guests</button>
+                </div>
               </div>
             </div>
           ))}

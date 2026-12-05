@@ -52,6 +52,8 @@ export const BCC_TERMS = {
   thirdParty:
     'Booked through a third-party platform? That platform’s cancellation and amendment terms apply.',
 
+  transport:
+    'Venues within 300–500 m of each other we walk together (a few minutes); for anything further, transport is arranged for the group.',
   age: 'Minimum age 20. Valid photo ID required.',
   dressCode: 'Smart casual, suited to upscale nightlife venues.',
   dressCodeNotPermitted: 'Please skip tank tops, sportswear, flip-flops, sandals and elephant pants.',
