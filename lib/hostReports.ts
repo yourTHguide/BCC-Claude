@@ -40,7 +40,7 @@ const TAG_KEYS = new Set(GUEST_TAGS.map((t) => t.key))
 const INCIDENT_KEYS = new Set(INCIDENT_TYPES.map((t) => t.key))
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\r/g, '').trim().slice(0, max) : '')
 
-export interface ReportGuest { key: string; name: string; quantity: number; attendance: string; tags: string[]; nextStop: string; comment: string }
+export interface ReportGuest { key: string; name: string; quantity: number; attendance: string; arrived?: number; tags: string[]; nextStop: string; comment: string }
 export interface ReportVenue { venue: string; comment: string }
 export interface ReportIncident { type: string; what: string; action: string }
 export interface ReportBody { vibe: string; guests: ReportGuest[]; venues: ReportVenue[]; incidents: ReportIncident[] }
@@ -55,7 +55,7 @@ export const guestKey = (g: Pick<DoorGuest, 'table' | 'id'>) => `${g.table}:${g.
 export function blankReport(guests: DoorGuest[], venues: string[]): ReportBody {
   return {
     vibe: '',
-    guests: guests.map((g) => ({ key: guestKey(g), name: g.name, quantity: g.quantity, attendance: g.status, tags: [], nextStop: '', comment: '' })),
+    guests: guests.map((g) => ({ key: guestKey(g), name: g.name, quantity: g.quantity, attendance: g.status, arrived: g.arrived, tags: [], nextStop: '', comment: '' })),
     venues: venues.map((venue) => ({ venue, comment: '' })),
     incidents: [],
   }
@@ -75,7 +75,7 @@ export function cleanReport(input: any, guests: DoorGuest[], venues: string[]): 
     guests: guests.map((g) => {
       const s = sent.get(guestKey(g)) ?? {}
       const tags = Array.from(new Set((Array.isArray(s.tags) ? s.tags : []).map(String))).filter((t) => TAG_KEYS.has(t as string)) as string[]
-      return { key: guestKey(g), name: g.name, quantity: g.quantity, attendance: g.status, tags, nextStop: tags.includes('travelling') ? text(s.nextStop, 120) : '', comment: text(s.comment, 1000) }
+      return { key: guestKey(g), name: g.name, quantity: g.quantity, attendance: g.status, arrived: g.arrived, tags, nextStop: tags.includes('travelling') ? text(s.nextStop, 120) : '', comment: text(s.comment, 1000) }
     }),
     venues: venues.map((venue) => ({ venue, comment: text(venueIn.get(venue)?.comment, 1000) })),
     incidents,

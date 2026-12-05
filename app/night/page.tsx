@@ -73,6 +73,7 @@ function Calendar({ value, onPick }: { value: string; onPick: (d: string) => voi
 function KnowList() {
   const items: [string, string, string][] = [
     ['⏰', '9:30 PM sharp at the first bar', 'Missing the first stop counts as a no-show.'],
+    ['🚶', 'Comfortable shoes — we walk short hops', 'Venues within 300–500 m we walk together (just a few minutes). Anything further, transport is sorted for the group.'],
     ['💰', 'Bring ฿2,000–3,000 cash', 'For drinks and extras — at least one drink at each venue.'],
     ['👔', 'Smart casual', 'No tank tops, sportswear, flip-flops or sandals.'],
     ['🪪', '20+ with photo ID', 'Under 25? Bring your physical passport.'],

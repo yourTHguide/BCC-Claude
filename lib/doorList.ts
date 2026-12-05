@@ -1,4 +1,5 @@
 import { formatBookingReference } from '@/lib/bookingReference'
+import { peopleHere } from '@/lib/arrivals'
 
 export type AttendanceStatus = 'expected' | 'checked_in' | 'no_show'
 
@@ -17,6 +18,7 @@ export interface DoorGuest {
   ref: string | null
   notes: string | null
   attendeeNames: string[]
+  arrived: number           // people of this booking here now (group check-in)
 }
 
 // supabase is the untyped service client used across the codebase's server code.
@@ -29,14 +31,14 @@ export async function loadDoorGuests(
     supabase
       .from('bookings')
       .select(
-        'id, product_id, guest_name, guest_email, guest_phone, guest_whatsapp, quantity, source, attendance_status, ticket_token, notes, booking_attendees(full_name, position)'
+        'id, product_id, guest_name, guest_email, guest_phone, guest_whatsapp, quantity, source, attendance_status, arrived_count, ticket_token, notes, booking_attendees(full_name, position)'
       )
       .eq('event_date', eventDate)
       .eq('night_slug', nightSlug)
       .eq('status', 'confirmed'),
     supabase
       .from('ota_bookings')
-      .select('id, guest_name, guest_email, quantity, source, attendance_status, notes')
+      .select('id, guest_name, guest_email, quantity, source, attendance_status, arrived_count, notes')
       .eq('event_date', eventDate)
       .eq('night_slug', nightSlug),
   ])
@@ -64,6 +66,7 @@ export async function loadDoorGuests(
       attendeeNames: [...(x.booking_attendees ?? [])]
         .sort((p: any, q: any) => p.position - q.position)
         .map((a: any) => a.full_name as string),
+      arrived: peopleHere(x),
     })),
     ...(o.data ?? []).map((x: any) => ({
       id: x.id,
@@ -77,6 +80,7 @@ export async function loadDoorGuests(
       ref: null,
       notes: x.notes || null,
       attendeeNames: [],
+      arrived: peopleHere(x),
     })),
   ].sort((p, q) => p.name.trim().localeCompare(q.name.trim(), 'en', { sensitivity: 'base' }))
 

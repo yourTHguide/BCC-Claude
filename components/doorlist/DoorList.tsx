@@ -62,13 +62,16 @@ export default function DoorList({
 
   const key = (g: DoorGuest) => `${g.table}-${g.id}`
   const total = rows.reduce((s, g) => s + g.quantity, 0)
-  const checkedIn = rows.filter((g) => g.status === 'checked_in').reduce((s, g) => s + g.quantity, 0)
+  // People, not bookings: a group of 3 with 2 here counts 2.
+  const here = (g: DoorGuest) => g.arrived ?? (g.status === 'checked_in' ? g.quantity : 0)
+  const checkedIn = rows.reduce((s, g) => s + here(g), 0)
+  const [counterKey, setCounterKey] = useState<string | null>(null)
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
     return rows.filter((g) => {
-      if (filter === 'pending' && g.status === 'checked_in') return false
-      if (filter === 'in' && g.status !== 'checked_in') return false
+      if (filter === 'pending' && here(g) >= g.quantity) return false
+      if (filter === 'in' && here(g) === 0) return false
       if (!q) return true
       return [g.name, g.email, g.ref, sourceLabel(g.source), ...g.attendeeNames]
         .filter(Boolean)
@@ -76,28 +79,32 @@ export default function DoorList({
     })
   }, [rows, filter, query])
 
-  async function setStatus(g: DoorGuest, status: AttendanceStatus) {
-    if (status === g.status) return
-    const prev = g.status
+  // status, or (groups) how many of the booking are here now.
+  async function setStatus(g: DoorGuest, status: AttendanceStatus, arrived?: number) {
+    const nextArrived = arrived != null ? Math.max(0, Math.min(g.quantity, arrived)) : status === 'checked_in' ? g.quantity : 0
+    if (status === g.status && nextArrived === here(g)) return
+    const prev = { status: g.status, arrived: g.arrived }
+    const nextStatus: AttendanceStatus = arrived != null ? (nextArrived > 0 ? 'checked_in' : 'expected') : status
     setError(null)
     setSavingKey(key(g))
-    setRows((cur) => cur.map((r) => (key(r) === key(g) ? { ...r, status } : r)))
+    setRows((cur) => cur.map((r) => (key(r) === key(g) ? { ...r, status: nextStatus, arrived: nextArrived } : r)))
     try {
       const res = await fetch('/api/update-attendance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ table: g.table, id: g.id, status }),
+        body: JSON.stringify({ table: g.table, id: g.id, status: nextStatus, ...(arrived != null ? { arrived: nextArrived } : {}) }),
       })
       if (!res.ok) throw new Error()
       onChanged?.()
     } catch {
-      setRows((cur) => cur.map((r) => (key(r) === key(g) ? { ...r, status: prev } : r)))
+      setRows((cur) => cur.map((r) => (key(r) === key(g) ? { ...r, ...prev } : r)))
       setError(`Could not update ${g.name}. Check your connection and try again.`)
     } finally {
       setSavingKey(null)
     }
   }
 
+  const stepBtn = { width: '34px', height: '34px', borderRadius: '8px', border: `1px solid ${T.border}`, background: 'transparent', color: T.text, fontSize: '18px', lineHeight: 1, cursor: 'pointer' } as const
   const statusStyle = (s: AttendanceStatus) =>
     s === 'checked_in'
       ? { color: T.green, bg: T.greenSoft }
@@ -130,7 +137,7 @@ export default function DoorList({
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: '10px' }}>
         <p style={{ margin: 0, fontSize: '22px', fontWeight: 700, color: T.text }}>
           {checkedIn}
-          <span style={{ fontSize: '14px', fontWeight: 500, color: T.muted }}> / {total} checked in</span>
+          <span style={{ fontSize: '14px', fontWeight: 500, color: T.muted }}> / {total} people here</span>
         </p>
         <p style={{ margin: 0, fontSize: '12px', color: T.faint }}>{total - checkedIn} to go</p>
       </div>
@@ -192,11 +199,21 @@ export default function DoorList({
                 <ChevronDown size={16} color={T.faint} style={{ flexShrink: 0, transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 150ms' }} />
               </button>
 
-              {g.status === 'checked_in' ? (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0, padding: '9px 12px', borderRadius: '999px', fontSize: '12.5px', fontWeight: 700, color: st.color, background: st.bg }}>
-                  <Check size={14} /> In
+              {g.quantity > 1 && (counterKey === k || (here(g) > 0 && here(g) < g.quantity)) ? (
+                <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                  <button aria-label={`One fewer of ${g.name}'s group`} disabled={savingKey === k || here(g) <= 0} onClick={() => setStatus(g, 'checked_in', here(g) - 1)} style={stepBtn}>–</button>
+                  <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: '46px' }}>
+                    <b style={{ fontSize: '14px', color: here(g) >= g.quantity ? T.green : '#FCD34D' }}>{here(g)} of {g.quantity}</b>
+                    <span style={{ fontSize: '10px', color: T.faint }}>here</span>
+                  </span>
+                  <button aria-label={`One more of ${g.name}'s group`} disabled={savingKey === k || here(g) >= g.quantity} onClick={() => setStatus(g, 'checked_in', here(g) + 1)} style={stepBtn}>+</button>
                 </span>
-              ) : (
+              ) : here(g) > 0 ? (
+                <button onClick={() => g.quantity > 1 && setCounterKey(k)} aria-label={g.quantity > 1 ? `Change how many of ${g.name}'s group are here` : undefined}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0, padding: '9px 12px', borderRadius: '999px', border: 'none', fontSize: '12.5px', fontWeight: 700, color: st.color, background: st.bg, cursor: g.quantity > 1 ? 'pointer' : 'default' }}>
+                  <Check size={14} /> {g.quantity > 1 ? `${here(g)} of ${g.quantity}` : 'In'}
+                </button>
+              ) : g.quantity > 1 ? null : (
                 <button
                   disabled={savingKey === k}
                   onClick={() => setStatus(g, 'checked_in')}
@@ -209,6 +226,18 @@ export default function DoorList({
                 </button>
               )}
             </div>
+            {g.quantity > 1 && here(g) === 0 && counterKey !== k && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', padding: '0 12px 12px 14px' }}>
+                <button disabled={savingKey === k} onClick={() => setStatus(g, 'checked_in')}
+                  style={{ height: '40px', borderRadius: '999px', border: 'none', background: g.status === 'no_show' ? T.redSoft : T.accent, color: g.status === 'no_show' ? T.red : '#fff', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}>
+                  {g.status === 'no_show' ? `No-show · All here (${g.quantity})` : `All here (${g.quantity})`}
+                </button>
+                <button disabled={savingKey === k} onClick={() => setCounterKey(k)}
+                  style={{ height: '40px', borderRadius: '999px', border: `1px solid ${T.border}`, background: 'transparent', color: T.text, fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+                  Just some…
+                </button>
+              </div>
+            )}
 
             {open && (
               <div style={{ borderTop: `1px solid ${T.border}`, padding: '8px 14px 14px' }}>

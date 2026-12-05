@@ -13,6 +13,7 @@ interface CheckinResponse {
     totalPaid?: number
     status: string
     attendanceStatus: string
+    arrivedCount?: number
     reference: string
   }
   event: { eventDate: string; startTime: string | null; nightName?: string | null }
@@ -61,10 +62,10 @@ export default function CheckinTokenPage({ params }: { params: { token: string }
     }
   }, [params.token])
 
-  async function confirmCheckin() {
+  async function confirmCheckin(arrived?: number) {
     setConfirming(true)
     try {
-      const res = await fetch(`/api/admin/checkin/${encodeURIComponent(params.token)}`, { method: 'POST' })
+      const res = await fetch(`/api/admin/checkin/${encodeURIComponent(params.token)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(arrived ? { arrived } : {}) })
       const json = await res.json()
       if (res.ok) {
         setData(json)
@@ -132,9 +133,14 @@ export default function CheckinTokenPage({ params }: { params: { token: string }
         // bug: right after a successful check-in it would show the green
         // button again. Keying off attendanceStatus instead means the
         // button and the "checked in" banner are always mutually exclusive.
-        const isCheckedIn = data.booking.attendanceStatus === 'checked_in'
+        const qty = data.booking.quantity
+        const here = data.booking.arrivedCount ?? (data.booking.attendanceStatus === 'checked_in' ? qty : 0)
         const isBlocked = data.booking.status === 'cancelled' || data.booking.status === 'refunded'
-        const showScanNext = isCheckedIn || isBlocked
+        // Group check-in: a booking of 3 can have 2 arrive and 1 later.
+        const isCheckedIn = data.booking.attendanceStatus === 'checked_in' && here >= qty
+        const isPartial = data.booking.attendanceStatus === 'checked_in' && here < qty
+        const showScanNext = isCheckedIn || isBlocked || isPartial
+        const choice = { flex: 1, minWidth: '56px', height: '56px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.2)', background: 'transparent', color: '#fff', fontFamily: 'Inter, sans-serif', fontWeight: 700, fontSize: '20px', cursor: 'pointer' } as const
 
         return (
           <div style={S.card}>
@@ -154,9 +160,19 @@ export default function CheckinTokenPage({ params }: { params: { token: string }
                 </p>
                 <p style={{ color: 'rgba(255,255,255,0.55)', fontSize: '13px', marginTop: '6px' }}>
                   {justConfirmed
-                    ? `${data.booking.quantity} guest${data.booking.quantity !== 1 ? 's' : ''} checked in`
+                    ? (qty > 1 ? `All ${qty} guests checked in` : '1 guest checked in')
                     : 'This ticket has already been used'}
                 </p>
+              </div>
+            )}
+            {isPartial && (
+              <div style={{ background: 'rgba(245,158,11,0.12)', border: '2px solid #f59e0b', borderRadius: '12px', padding: '16px', marginBottom: '20px', textAlign: 'center' }}>
+                <p style={{ color: '#f59e0b', fontSize: '18px', fontWeight: 700, margin: 0 }}>{here} of {qty} here</p>
+                <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: '13px', margin: '6px 0 12px' }}>{qty - here} still to arrive. Someone just turned up?</p>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button onClick={() => confirmCheckin(here + 1)} disabled={confirming} style={{ ...choice, fontSize: '14px', border: 'none', background: '#EA003A' }}>+1 arrived ({here + 1} of {qty})</button>
+                  {qty - here > 1 && <button onClick={() => confirmCheckin(qty)} disabled={confirming} style={{ ...choice, fontSize: '14px' }}>All here</button>}
+                </div>
               </div>
             )}
 
@@ -208,9 +224,21 @@ export default function CheckinTokenPage({ params }: { params: { token: string }
               <p style={{ color: '#EA003A', fontSize: '13px', marginBottom: '20px' }}>
                 This booking was {data.booking.status} — do not check in.
               </p>
-            ) : isCheckedIn ? null : (
+            ) : isCheckedIn || isPartial ? null : qty > 1 ? (
+              <div style={{ borderRadius: '12px', padding: '2px', background: 'linear-gradient(135deg,#EA003A,#820065)' }}>
+                <div style={{ borderRadius: '10px', background: '#1A0015', padding: '14px' }}>
+                  <p style={{ color: '#fff', fontSize: '16px', fontWeight: 700, margin: '0 0 10px' }}>How many of the {qty} are here?</p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    {Array.from({ length: Math.min(qty - 1, 7) }, (_, i) => i + 1).map((n) => (
+                      <button key={n} onClick={() => confirmCheckin(n)} disabled={confirming} style={choice}>{n}</button>
+                    ))}
+                    <button onClick={() => confirmCheckin(qty)} disabled={confirming} style={{ ...choice, flex: 2, border: 'none', background: 'linear-gradient(135deg,#EA003A,#820065)', fontSize: '16px' }}>{confirming ? '…' : `All ${qty}`}</button>
+                  </div>
+                </div>
+              </div>
+            ) : (
               <button
-                onClick={confirmCheckin}
+                onClick={() => confirmCheckin()}
                 disabled={confirming}
                 style={{
                   width: '100%', height: '46px', borderRadius: '8px', border: 'none',

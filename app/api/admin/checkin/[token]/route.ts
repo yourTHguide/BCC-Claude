@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { arrivalUpdate, peopleHere } from '@/lib/arrivals'
 import { requireAdmin } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
-import { resolveBookingByToken, ResolvedBooking } from '@/lib/bookingResolution'
+import { resolveBookingByToken, type ResolvedBooking } from '@/lib/bookingResolution'
 import { formatBookingReference } from '@/lib/bookingReference'
 
 export const dynamic = 'force-dynamic'
@@ -37,6 +38,7 @@ function toResponseShape(booking: ResolvedBooking, reference: string, alreadyChe
       ...(showPaid ? { totalPaid: booking.totalPaid } : {}),
       status: booking.status,
       attendanceStatus: booking.attendanceStatus,
+      arrivedCount: peopleHere({ status: booking.attendanceStatus, arrived: booking.arrivedCount, quantity: booking.quantity }),
       reference,
       attendeeNames: booking.attendeeNames,
     },
@@ -66,7 +68,9 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
   return NextResponse.json(shape)
 }
 
-export async function POST(_req: NextRequest, { params }: { params: { token: string } }) {
+// POST { arrived? } — how many of the booking are here (default: all).
+// Group bookings can be checked in part-way and topped up later.
+export async function POST(req: NextRequest, { params }: { params: { token: string } }) {
   const auth = await requireAdmin()
   if ('response' in auth) return auth.response
 
@@ -82,15 +86,20 @@ export async function POST(_req: NextRequest, { params }: { params: { token: str
     return NextResponse.json({ error: 'This booking was cancelled or refunded' }, { status: 409 })
   }
 
-  // Repeat scan: idempotent, no side effect re-run — report the existing
-  // state so the UI shows "Already checked in" instead of a fresh success.
-  if (booking.attendanceStatus === 'checked_in') {
+  const body = await req.json().catch(() => ({}))
+  const here = peopleHere({ status: booking.attendanceStatus, arrived: booking.arrivedCount, quantity: booking.quantity })
+  const want = body?.arrived == null ? booking.quantity : Number(body.arrived)
+  if (!Number.isFinite(want) || want < 1) return NextResponse.json({ error: 'Choose how many are here.' }, { status: 400 })
+  // Repeat scan (or no change): report the existing state so the UI shows
+  // "Already checked in" instead of a fresh success.
+  if (booking.attendanceStatus === 'checked_in' && Math.min(want, booking.quantity) === here) {
     return NextResponse.json(toResponseShape(booking, reference, true, auth.admin.role !== 'staff'))
   }
 
+  const upd = arrivalUpdate(want, booking.quantity)
   const { error } = await supabase
     .from('bookings')
-    .update({ attendance_status: 'checked_in' })
+    .update(upd)
     .eq('id', booking.id)
 
   if (error) {
@@ -99,6 +108,6 @@ export async function POST(_req: NextRequest, { params }: { params: { token: str
   }
 
   return NextResponse.json(
-    toResponseShape({ ...booking, attendanceStatus: 'checked_in' }, reference, false, auth.admin.role !== 'staff')
+    toResponseShape({ ...booking, attendanceStatus: upd.attendance_status, arrivedCount: upd.arrived_count }, reference, false, auth.admin.role !== 'staff')
   )
 }

@@ -1,3 +1,4 @@
+import { markNoShows } from '@/lib/arrivals'
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'crypto'
 import { getServiceSupabase } from '@/lib/supabase'
@@ -23,6 +24,8 @@ const DOT: Record<string, string> = { red: '🔴', orange: '🟠', yellow: '🟡
 
 export async function POST(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  // Last night: bookings nobody checked in become no-shows (group check-in).
+  await markNoShows(getServiceSupabase()).catch((e) => console.error('mark no-shows failed', e))
   const mc = await buildMissionControl(getServiceSupabase())
   if (!mc.todo.length) return NextResponse.json({ sent: false, items: 0 })
   const base = process.env.NEXT_PUBLIC_APP_URL ?? ''

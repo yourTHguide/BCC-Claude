@@ -50,6 +50,10 @@ const SECTIONS: { title: string; items: string[] }[] = [
     items: [BCC_TERMS.guestCancellation, BCC_TERMS.rescheduling, BCC_TERMS.thirdParty],
   },
   {
+    title: 'Getting between venues',
+    items: [BCC_TERMS.transport],
+  },
+  {
     title: 'Running late',
     items: [...BCC_TERMS.lateArrival],
   },

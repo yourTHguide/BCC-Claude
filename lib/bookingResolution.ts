@@ -20,6 +20,7 @@ export interface ResolvedBooking {
   totalPaid: number
   status: string // confirmed | cancelled | refunded | no_show
   attendanceStatus: string // expected | checked_in | no_show
+  arrivedCount: number | null // group check-in: how many came (null = older rows)
   eventDate: string
   ticketToken: string | null
   // 'bcc' | 'bnt' | null — null on any pre-Stage-10-Phase-5 booking (the
@@ -69,7 +70,7 @@ export async function resolveBookingByToken(
     .from('bookings')
     .select(
       'id, event_id, product_id, night_name, event_date, guest_name, guest_email, ' +
-        'quantity, total_paid, status, attendance_status, ticket_token, storefront'
+        'quantity, total_paid, status, attendance_status, arrived_count, ticket_token, storefront'
     )
     .eq('ticket_token', token)
     .maybeSingle()
@@ -126,6 +127,7 @@ export async function resolveBookingByToken(
     totalPaid: booking.total_paid,
     status: booking.status,
     attendanceStatus: booking.attendance_status,
+    arrivedCount: booking.arrived_count ?? null,
     eventDate: booking.event_date,
     ticketToken: booking.ticket_token,
     storefront: booking.storefront,

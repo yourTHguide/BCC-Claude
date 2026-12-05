@@ -151,6 +151,14 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   try {
     const plan = (await loadPlan(db, now)).filter((p) => p.date >= today)
     const toImport = plan.reduce((s, p) => s + p.newBookings.length, 0)
+    // A guest changed their booking on the platform after we imported it
+    // (more / fewer guests, or cancelled): the dashboard is out of date.
+    for (const p of plan) {
+      const changed = p.issues.filter((i) => i.kind === 'guests_differ' || i.kind === 'cancelled_in_bokun')
+      if (!changed.length) continue
+      const urgent = p.date <= addDaysISO(today, 1)
+      todo.push({ id: `bokun-changed-${p.date}`, level: urgent ? 'orange' : 'yellow', title: `${changed.length} OTA booking${changed.length === 1 ? '' : 's'} changed in Bókun`, detail: `${dateLabel(p.date)} — ${changed.map((i) => i.text).join(' · ')}`.slice(0, 220), href: '/dashboard/bokun', action: 'Fix' })
+    }
     if (toImport) todo.push({ id: 'bokun-import', level: 'blue', title: `${toImport} OTA booking${toImport === 1 ? '' : 's'} to import from Bókun`, href: '/dashboard/bokun', action: 'Import' })
     const ready = plan.filter((p) => p.night && !p.night.isOpen && p.otaGuestsAfter - p.toAdd >= 4 && p.open.reason !== 'Started or past').length
     if (ready) todo.push({ id: 'bokun-open', level: 'blue', title: `${ready} night${ready === 1 ? '' : 's'} with 4+ OTA guests ready to open`, href: '/dashboard/bokun', action: 'Open' })

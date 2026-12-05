@@ -19,6 +19,10 @@ const faqs = [
     a: `${BCC_INCLUDED_SUMMARY}, plus ${BCC_TERMS.shots}. ${BCC_TERMS.noFullDrinks}`,
   },
   {
+    q: 'Do we walk or ride between venues?',
+    a: BCC_TERMS.transport,
+  },
+  {
     q: 'Do I need to buy drinks?',
     a: `Yes. ${BCC_TERMS.drinkRule}`,
   },
