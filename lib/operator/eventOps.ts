@@ -1,3 +1,4 @@
+import { peopleHere } from '@/lib/arrivals'
 // SNX Operator OS — Event Operations (Phase 2A). Server-only reads, same
 // pattern as lib/operator/queue.ts: getServiceSupabase() directly from
 // Server Components, never from a 'use client' file. Every write goes
@@ -150,6 +151,7 @@ export interface GuestRow {
   totalPaid: number
   source: string
   attendanceStatus: 'expected' | 'checked_in' | 'no_show'
+  arrived: number
   email: string | null
   // When the confirmed-meetup email last went to this guest (null = never).
   meetupSentAt: string | null
@@ -184,13 +186,13 @@ export async function getEventOpsData(eventDate: string, nightSlug: string): Pro
   const [{ data: bookings }, { data: otaBookings }, { data: expenses }] = await Promise.all([
     supabase
       .from('bookings')
-      .select('id, guest_name, guest_email, quantity, total_paid, source, attendance_status, meetup_sent_at, booking_attendees(full_name, position)')
+      .select('id, guest_name, guest_email, quantity, total_paid, source, attendance_status, arrived_count, meetup_sent_at, booking_attendees(full_name, position)')
       .eq('event_date', eventDate)
       .eq('night_slug', nightSlug)
       .eq('status', 'confirmed'),
     supabase
       .from('ota_bookings')
-      .select('id, guest_name, guest_email, quantity, total_paid, source, attendance_status, meetup_sent_at')
+      .select('id, guest_name, guest_email, quantity, total_paid, source, attendance_status, arrived_count, meetup_sent_at')
       .eq('event_date', eventDate)
       .eq('night_slug', nightSlug),
     supabase
@@ -208,12 +210,12 @@ export async function getEventOpsData(eventDate: string, nightSlug: string): Pro
         .sort((x: any, y: any) => x.position - y.position)
         .map((a: any) => a.full_name as string),
       quantity: b.quantity,
-      totalPaid: b.total_paid ?? 0, source: b.source ?? 'website', attendanceStatus: b.attendance_status,
+      totalPaid: b.total_paid ?? 0, source: b.source ?? 'website', attendanceStatus: b.attendance_status, arrived: peopleHere(b),
       email: b.guest_email ?? null, meetupSentAt: b.meetup_sent_at ?? null,
     })),
     ...(otaBookings ?? []).map((o: any) => ({
       id: o.id, kind: 'ota_bookings' as const, guestName: o.guest_name, attendeeNames: [], quantity: o.quantity,
-      totalPaid: o.total_paid ?? 0, source: o.source, attendanceStatus: o.attendance_status,
+      totalPaid: o.total_paid ?? 0, source: o.source, attendanceStatus: o.attendance_status, arrived: peopleHere(o),
       email: o.guest_email ?? null, meetupSentAt: o.meetup_sent_at ?? null,
     })),
   ]
@@ -230,7 +232,7 @@ export async function getEventOpsData(eventDate: string, nightSlug: string): Pro
   const totalExpenses = expenseRows.reduce((s, e) => s + e.amount, 0)
   const profit = totalRevenue - totalExpenses
   const totalGuests = guests.reduce((s, g) => s + g.quantity, 0)
-  const checkedInGuests = guests.filter((g) => g.attendanceStatus === 'checked_in').reduce((s, g) => s + g.quantity, 0)
+  const checkedInGuests = guests.reduce((s, g) => s + g.arrived, 0)
 
   return { guests, expenses: expenseRows, webRevenue, otaRevenue, totalRevenue, totalExpenses, profit, totalGuests, checkedInGuests }
 }

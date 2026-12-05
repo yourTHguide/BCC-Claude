@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServiceSupabase } from '@/lib/supabase'
 import { requireAdmin } from '@/lib/admin-auth'
+import { arrivalUpdate } from '@/lib/arrivals'
 
 // bookings and ota_bookings only have public INSERT/SELECT policies (see
 // supabase-schema.sql) — no public UPDATE — so attendance changes must go
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
   if ('response' in auth) return auth.response
 
   try {
-    const { table, id, status } = await req.json()
+    const { table, id, status, arrived } = await req.json()
 
     if (!VALID_TABLES.includes(table)) {
       return NextResponse.json({ error: 'Invalid table' }, { status: 400 })
@@ -42,14 +43,25 @@ export async function POST(req: NextRequest) {
     }
 
     const supabase = getServiceSupabase()
-    const { error } = await supabase.from(table).update({ attendance_status: status }).eq('id', id)
+    // Group check-in: `arrived` = how many of the booking are here (0..quantity).
+    // Without it: checked_in = everyone, no_show / expected = nobody.
+    let patch: Record<string, unknown> = { attendance_status: status, arrived_count: status === 'no_show' ? 0 : null }
+    if (arrived != null || status === 'checked_in') {
+      const { data: row } = await supabase.from(table).select('quantity').eq('id', id).maybeSingle()
+      if (!row) return NextResponse.json({ error: 'Booking not found' }, { status: 404 })
+      const qty = (row as any).quantity ?? 1
+      const n = arrived != null ? Number(arrived) : qty
+      if (!Number.isFinite(n) || n < 0) return NextResponse.json({ error: 'Invalid number' }, { status: 400 })
+      patch = status === 'no_show' && arrived == null ? patch : arrivalUpdate(n, qty)
+    }
+    const { error } = await supabase.from(table).update(patch).eq('id', id)
 
     if (error) {
       console.error('Update-attendance error:', error)
       return NextResponse.json({ error: 'Failed to update attendance' }, { status: 500 })
     }
 
-    return NextResponse.json({ success: true })
+    return NextResponse.json({ success: true, ...patch })
   } catch (err: any) {
     console.error('Update-attendance route error:', err)
     return NextResponse.json({ error: err.message }, { status: 500 })

@@ -42,7 +42,7 @@ export async function GET(_req: NextRequest, { params }: { params: { eventId: st
   if ('response' in auth) return auth.response
   const d = await load(getServiceSupabase(), params.eventId)
   if (!d) return NextResponse.json({ error: 'Night not found.' }, { status: 404 })
-  const checkedIn = d.guests.filter((g: any) => g.status === 'checked_in').reduce((s: number, g: any) => s + g.quantity, 0)
+  const checkedIn = d.guests.reduce((s: number, g: any) => s + (g.arrived ?? 0), 0)
   const total = d.guests.reduce((s: number, g: any) => s + g.quantity, 0)
   const hosts = [d.ev.host_assigned, d.ev.host_assigned_2].filter(Boolean)
   const reports = d.reports.map((r) => {

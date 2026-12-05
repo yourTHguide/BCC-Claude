@@ -80,7 +80,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   }
 
   const totalGuests = guests.reduce((s, g) => s + g.quantity, 0)
-  const checkedInGuests = guests.filter((g) => g.status === 'checked_in').reduce((s, g) => s + g.quantity, 0)
+  const checkedInGuests = guests.reduce((s, g) => s + g.arrived, 0)
 
   return NextResponse.json({
     event: {

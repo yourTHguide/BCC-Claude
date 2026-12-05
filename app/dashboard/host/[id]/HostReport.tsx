@@ -87,7 +87,9 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
             <div style={{ fontSize: '14px', marginBottom: '6px' }}>
               <b>{g.name}</b>{g.quantity > 1 ? ` · ${g.quantity} guests` : ''}{' '}
               <span style={{ fontSize: '12px', color: g.attendance === 'checked_in' ? '#6EE7B7' : g.attendance === 'no_show' ? '#FCA5A5' : 'rgba(255,255,255,0.45)' }}>
-                {g.attendance === 'checked_in' ? 'checked in' : g.attendance === 'no_show' ? 'no-show' : 'not checked in'}
+                {g.attendance === 'checked_in'
+                  ? (g.quantity > 1 && g.arrived != null && g.arrived < g.quantity ? `${g.arrived} of ${g.quantity} came` : g.quantity > 1 ? `all ${g.quantity} came` : 'checked in')
+                  : g.attendance === 'no_show' ? 'no-show' : 'not checked in'}
               </span>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>

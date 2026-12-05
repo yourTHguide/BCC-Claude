@@ -1,3 +1,4 @@
+import { peopleHere } from '@/lib/arrivals'
 import { getServiceSupabase } from '@/lib/supabase'
 
 // Operations Sheet: one row per event date, combining the four places an
@@ -20,6 +21,7 @@ export interface OperationsGuest {
   source: string // 'website' | OTA source | 'direct'
   quantity: number
   attendance: string // expected | checked_in | no_show
+  arrived: number    // people of the booking who came (group check-in)
   status: BookingStatus
   paid: number
 }
@@ -72,13 +74,13 @@ export async function getOperationsReport(start: string, end: string): Promise<O
       .order('event_date', { ascending: false }),
     supabase
       .from('bookings')
-      .select('event_date, night_slug, guest_name, guest_email, quantity, total_paid, credit_used, attendance_status, booking_status, booking_attendees(full_name, position)')
+      .select('event_date, night_slug, guest_name, guest_email, quantity, total_paid, credit_used, attendance_status, arrived_count, booking_status, booking_attendees(full_name, position)')
       .gte('event_date', start)
       .lte('event_date', end)
       .eq('status', 'confirmed'),
     supabase
       .from('ota_bookings')
-      .select('event_date, night_slug, source, guest_name, quantity, total_paid, attendance_status, booking_status')
+      .select('event_date, night_slug, source, guest_name, quantity, total_paid, attendance_status, arrived_count, booking_status')
       .gte('event_date', start)
       .lte('event_date', end),
     supabase
@@ -107,6 +109,7 @@ export async function getOperationsReport(start: string, end: string): Promise<O
       source: 'website',
       quantity: b.quantity ?? 1,
       attendance: b.attendance_status ?? 'expected',
+      arrived: peopleHere(b),
       status: bookingStatus(b.booking_status, b.attendance_status, b.event_date, today),
       // Revenue = money charged + guest credit applied (credit was paid earlier).
       paid: (b.total_paid ?? 0) + (b.credit_used ?? 0),
@@ -118,6 +121,7 @@ export async function getOperationsReport(start: string, end: string): Promise<O
       source: o.source,
       quantity: o.quantity ?? 1,
       attendance: o.attendance_status ?? 'expected',
+      arrived: peopleHere(o),
       status: bookingStatus(o.booking_status, o.attendance_status, o.event_date, today),
       paid: o.total_paid ?? 0,
     })
@@ -136,6 +140,7 @@ export async function getOperationsReport(start: string, end: string): Promise<O
     if (!e.is_open && e.operation_verdict === 'Pending' && guests.length === 0 && expenses.length === 0) continue
 
     const sumQty = (f: (g: OperationsGuest) => boolean) => guests.filter(f).reduce((s, g) => s + g.quantity, 0)
+    const partlyMissing = guests.filter((g) => g.attendance === 'checked_in' && g.arrived < g.quantity && countsAttended(g.status)).reduce((s, g) => s + g.quantity - g.arrived, 0)
     const paying = guests.filter((g) => countsRevenue(g.status))
     const revenueWebsite = paying.filter((g) => g.source === 'website').reduce((s, g) => s + g.paid, 0)
     const revenueOta = paying.filter((g) => g.source !== 'website').reduce((s, g) => s + g.paid, 0)
@@ -162,9 +167,10 @@ export async function getOperationsReport(start: string, end: string): Promise<O
       route,
       routeNotes: vr.notes || null,
       guestsBooked: sumQty((g) => countsRevenue(g.status)),
-      guestsCheckedIn: sumQty((g) => g.attendance === 'checked_in'),
-      guestsNoShow: sumQty((g) => g.status === 'no_show' || g.status === 'late_cancel_paid'),
-      guestsAttended: sumQty((g) => countsAttended(g.status)),
+      guestsCheckedIn: guests.reduce((s, g) => s + g.arrived, 0),
+      // Part of a group that never arrived counts as no-show (after the night).
+      guestsNoShow: sumQty((g) => g.status === 'no_show' || g.status === 'late_cancel_paid') + (e.event_date < today ? partlyMissing : 0),
+      guestsAttended: sumQty((g) => countsAttended(g.status)) - (e.event_date < today ? partlyMissing : 0),
       nightStatus: e.night_status ?? null,
       revenueWebsite,
       revenueOta,
