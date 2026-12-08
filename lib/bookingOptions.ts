@@ -252,7 +252,7 @@ export async function resolveOption(db: SupabaseClient, optionId: string, as: { 
 
 // The Club Crawl night on a date; created OFF if the date has none (a guest
 // picked a weekend before the night was set up).
-async function nightOn(db: SupabaseClient, date: string): Promise<string | null> {
+export async function nightOn(db: SupabaseClient, date: string): Promise<string | null> {
   const { data: product } = await db.from('products').select('id').eq('slug', BCC_PRODUCT_SLUG).maybeSingle()
   if (!product) return null
   const { data: rows } = await db.from('event_dates').select('id, night_slug').eq('product_id', (product as any).id).eq('event_date', date)

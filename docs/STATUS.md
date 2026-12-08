@@ -50,6 +50,15 @@ Merged (PR #37, then the time-budget and NYE fixes on main). Runs every 10 minut
 - Venues: message written for each route stop; one tap opens WhatsApp or LINE (per venue, remembered) with it ready, then Mark as told.
 - Tables `venue_channels` and `venue_notices` (migration `20261214000001_tonight_venues.sql`) applied to production 9 Dec 2026: empty, service-role only. Still to do: push and merge the branch.
 
+## Change booking panel (branch `bcc/ops-phase3`, Phase 4, not live yet)
+
+`/dashboard/booking/<bookings|ota_bookings>/<id>` — the **Change** button on every guest in the night panel and on the Bookings tab. Four options:
+1. Cancel with refund — website: Stripe (or by hand without a card payment). OTA: "refund owed on the platform", an orange to-do on Mission Control until you tap Refund done.
+2. Move now — website guest emailed. OTA moved to the real night (first date kept); the Bókun sync won't move it back; change it on the platform too.
+3. Propose a date — website: the guest's choice link. OTA: a message to paste in the platform inbox.
+4. Save as credit — website only (owner, 9 Dec 2026: OTA money stays with the platform).
+Same-day rule: refunds locked from 7 PM on the night; the owner can override. No database change needed.
+
 ## Host report
 
 - Hosts must enter guests per venue for every route stop (0 allowed) before submitting. Same numbers as the live count on the Brief tab (`venue_counts`). From branch `bcc/ops-phase1`.

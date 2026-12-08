@@ -952,6 +952,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
                     if (!res?.ok) alert(j.error || 'Could not save.')
                     loadDetail()
                   }} style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Guests</button>
+                  <a href={`/dashboard/booking/bookings/${b.id}`} title="Refund, move, propose a date or credit" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none' }}>Change</a>
                 </div>
               </div>
             </div>
@@ -1005,6 +1006,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
               </div>
               <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
                 <p style={{ fontWeight:600, fontSize:'13px', color:'#fff', margin:0 }}>฿{(b.total_paid||0).toLocaleString()}</p>
+                <a href={`/dashboard/booking/ota_bookings/${b.id}`} title="Refund, move or propose a date" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none' }}>Change</a>
                 <button onClick={() => startEditOTA(b)} title="Edit booking" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Edit</button>
                 <button onClick={() => deleteOTABooking(b)} title="Remove booking" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', color:'#EA003A', borderColor:'rgba(234,0,58,0.35)' }}>Remove</button>
               </div>
@@ -1119,17 +1121,6 @@ export default function Dashboard() {
   useEffect(() => { if (selectedEvent) setAddNightDate(null) }, [selectedEvent])
   const [loading, setLoading] = useState(false)
   const [resendState, setResendState] = useState<Record<string,'idle'|'sending'|'sent'|'error'>>({})
-  const [rescheduleOpen, setRescheduleOpen] = useState<Record<string,boolean>>({})
-  const [rescheduleDate, setRescheduleDate] = useState<Record<string,string>>({})
-  // Events on the chosen reschedule date, so a guest is moved onto a real
-  // night (date + night), not just a new date on their old night.
-  const [rescheduleEvents, setRescheduleEvents] = useState<Record<string,EventDate[]|null>>({})
-  const [rescheduleEventId, setRescheduleEventId] = useState<Record<string,string>>({})
-  const [rescheduleError, setRescheduleError] = useState<Record<string,string>>({})
-  const [rescheduleMsg, setRescheduleMsg] = useState<Record<string,string>>({})
-  const [proposalSent, setProposalSent] = useState<Record<string,string>>({})
-  const [cancelConfirm, setCancelConfirm] = useState<Record<string,boolean>>({})
-  const [actionState, setActionState] = useState<Record<string,'idle'|'sending'|'done'|'error'>>({})
 
 
   // Bookings tab filters (client-side; the list is already loaded).
@@ -1191,88 +1182,6 @@ export default function Dashboard() {
       }
     } catch {
       setResendState(s => ({ ...s, [bookingId]: 'error' }))
-    }
-  }
-
-  async function chooseRescheduleDate(bookingId: string, date: string) {
-    setRescheduleDate(s => ({ ...s, [bookingId]: date }))
-    setRescheduleEventId(s => ({ ...s, [bookingId]: '' }))
-    setRescheduleError(s => ({ ...s, [bookingId]: '' }))
-    setRescheduleEvents(s => ({ ...s, [bookingId]: null }))
-    if (!date) return
-    const res = await fetch(`/api/admin/dashboard/events?start=${date}&end=${date}`).catch(() => null)
-    const data = res ? await res.json().catch(() => ({} as any)) : {}
-    const evs: EventDate[] = data.events || []
-    setRescheduleEvents(s => ({ ...s, [bookingId]: evs }))
-    // Ordered open-first by the API; preselect the first one.
-    if (evs.length > 0) setRescheduleEventId(s => ({ ...s, [bookingId]: evs[0].id }))
-  }
-
-  async function rescheduleBooking(bookingId: string) {
-    const newDate = rescheduleDate[bookingId]
-    const newEventId = rescheduleEventId[bookingId]
-    if (!newDate || !newEventId) return
-    setActionState(s => ({ ...s, [bookingId]: 'sending' }))
-    setRescheduleError(s => ({ ...s, [bookingId]: '' }))
-    try {
-      const res = await fetch('/api/reschedule-booking', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingId, newDate, newEventId }),
-      })
-      const data = await res.json()
-      if (res.ok && data.success) {
-        setActionState(s => ({ ...s, [bookingId]: 'done' }))
-        setRescheduleOpen(s => ({ ...s, [bookingId]: false }))
-        loadBookings()
-        loadEvents()
-        setTimeout(() => setActionState(s => ({ ...s, [bookingId]: 'idle' })), 3000)
-      } else {
-        setRescheduleError(s => ({ ...s, [bookingId]: data.error || 'Failed — try again' }))
-        setActionState(s => ({ ...s, [bookingId]: 'error' }))
-      }
-    } catch {
-      setActionState(s => ({ ...s, [bookingId]: 'error' }))
-    }
-  }
-
-  // Propose the new night to the guest by email: they accept it, keep it as
-  // credit, or ask for a refund (lib/bookingOptions.ts proposeDate).
-  async function proposeToGuest(bookingId: string) {
-    const newEventId = rescheduleEventId[bookingId]
-    if (!newEventId) return
-    setActionState(s => ({ ...s, [bookingId]: 'sending' }))
-    setRescheduleError(s => ({ ...s, [bookingId]: '' }))
-    const res = await fetch('/api/admin/propose-date', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bookingId, newEventId, message: rescheduleMsg[bookingId] || null }) }).catch(() => null)
-    const data = res ? await res.json().catch(() => ({} as any)) : { error: 'Connection problem' }
-    if (res?.ok) {
-      setActionState(s => ({ ...s, [bookingId]: 'idle' }))
-      setRescheduleOpen(s => ({ ...s, [bookingId]: false }))
-      setProposalSent(s => ({ ...s, [bookingId]: data.email === 'sent' ? '✓ New date sent to the guest — waiting for their answer.' : `Proposal created, but the email didn’t send. Send them this link: ${data.link}` }))
-    } else {
-      setRescheduleError(s => ({ ...s, [bookingId]: data.error || 'Failed — try again' }))
-      setActionState(s => ({ ...s, [bookingId]: 'error' }))
-    }
-  }
-
-  async function cancelBooking(bookingId: string) {
-    setActionState(s => ({ ...s, [bookingId]: 'sending' }))
-    try {
-      const res = await fetch('/api/cancel-booking', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingId }),
-      })
-      const data = await res.json()
-      if (res.ok && data.success) {
-        setActionState(s => ({ ...s, [bookingId]: 'done' }))
-        setCancelConfirm(s => ({ ...s, [bookingId]: false }))
-        loadBookings()
-      } else {
-        setActionState(s => ({ ...s, [bookingId]: 'error' }))
-      }
-    } catch {
-      setActionState(s => ({ ...s, [bookingId]: 'error' }))
     }
   }
 
@@ -1662,96 +1571,15 @@ export default function Dashboard() {
                   WhatsApp
                 </a>
               )}
-              <button
-                onClick={() => setRescheduleOpen(s => ({ ...s, [b.id]: !s[b.id] }))}
-                style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 12px', fontSize:'12px' }}
-              >
-                Reschedule
-              </button>
-              <button
-                onClick={() => setCancelConfirm(s => ({ ...s, [b.id]: !s[b.id] }))}
-                style={{ ...S.btn, ...S.btnDanger, height:'30px', padding:'0 12px', fontSize:'12px' }}
-              >
-                Cancel
-              </button>
+              <a href={`/dashboard/booking/bookings/${b.id}`}
+                style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 12px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
+                Change booking
+              </a>
                     </>
                     )}
                     <div style={{ width:'8px', height:'8px', borderRadius:'50%', background: cancelled ? 'rgba(255,255,255,0.25)' : '#22c55e', flexShrink:0 }} />
                   </div>
 
-                  {rescheduleOpen[b.id] && (
-                    <div style={{ width:'100%', marginTop:'4px', paddingTop:'14px', borderTop:'1px solid rgba(255,255,255,0.06)', display:'flex', flexWrap:'wrap', gap:'10px', alignItems:'center' }}>
-                      <label style={{ ...S.label, marginBottom:0 }}>NEW DATE</label>
-                      <input
-                        type="date"
-                        value={rescheduleDate[b.id] || ''}
-                        onChange={e => chooseRescheduleDate(b.id, e.target.value)}
-                        style={{ ...S.input, maxWidth:'180px' }}
-                      />
-                      {rescheduleDate[b.id] && rescheduleEvents[b.id] && rescheduleEvents[b.id]!.length === 0 && (
-                        <p style={{ color:'#f59e0b', fontSize:'12px', margin:0, width:'100%' }}>No event on this date. Open the date in the calendar first.</p>
-                      )}
-                      {rescheduleEvents[b.id] && rescheduleEvents[b.id]!.length > 0 && (
-                        <select
-                          value={rescheduleEventId[b.id] || ''}
-                          onChange={e => setRescheduleEventId(s => ({ ...s, [b.id]: e.target.value }))}
-                          style={{ ...S.input, maxWidth:'240px' }}
-                        >
-                          {rescheduleEvents[b.id]!.map(ev => (
-                            <option key={ev.id} value={ev.id}>{ev.night_name}{ev.is_open ? '' : ' (closed)'}</option>
-                          ))}
-                        </select>
-                      )}
-                      <textarea
-                        rows={2}
-                        value={rescheduleMsg[b.id] || ''}
-                        onChange={e => setRescheduleMsg(s => ({ ...s, [b.id]: e.target.value }))}
-                        placeholder="Message to the guest (optional) — e.g. why we need to move"
-                        maxLength={1000}
-                        style={{ ...S.input, width:'100%', height:'auto', padding:'8px 12px', fontFamily:'Inter, sans-serif' }}
-                      />
-                      <button
-                        onClick={() => proposeToGuest(b.id)}
-                        disabled={!rescheduleDate[b.id] || !rescheduleEventId[b.id] || actionState[b.id]==='sending'}
-                        style={{ ...S.btn, ...S.btnRed }}
-                      >
-                        {actionState[b.id]==='sending' ? 'Sending…' : 'Send new date to guest'}
-                      </button>
-                      <button
-                        onClick={() => confirm('Move this booking now? Only do this if the guest already agreed — they’ll get the new ticket by email.') && rescheduleBooking(b.id)}
-                        disabled={!rescheduleDate[b.id] || !rescheduleEventId[b.id] || actionState[b.id]==='sending'}
-                        style={{ ...S.btn, ...S.btnGhost }}
-                      >
-                        Move now (guest agreed)
-                      </button>
-                      <p style={{ width:'100%', margin:0, fontSize:'12px', color:'rgba(255,255,255,0.5)' }}>The guest gets an email to accept the new date, keep it as credit, or ask for a full refund. No answer in 48 h → credit.</p>
-                      <button onClick={() => setRescheduleOpen(s => ({ ...s, [b.id]: false }))} style={{ ...S.btn, ...S.btnGhost }}>
-                        Never mind
-                      </button>
-                      {actionState[b.id]==='error' && <p style={{ color:'#EA003A', fontSize:'12px', margin:0 }}>{rescheduleError[b.id] || 'Failed — try again'}</p>}
-                    </div>
-                  )}
-
-                  {proposalSent[b.id] && <p style={{ width:'100%', margin:'4px 0 0', fontSize:'12px', color:'#6EE7B7', overflowWrap:'anywhere' }}>{proposalSent[b.id]}</p>}
-
-                  {cancelConfirm[b.id] && (
-                    <div style={{ width:'100%', marginTop:'4px', paddingTop:'14px', borderTop:'1px solid rgba(255,255,255,0.06)', display:'flex', flexWrap:'wrap', gap:'10px', alignItems:'center' }}>
-                      <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.70)', margin:0, flex:'1 1 260px' }}>
-                        Cancel this booking and refund ฿{b.total_paid.toLocaleString()} to {b.guest_name||b.guest_email}? This can't be undone.
-                      </p>
-                      <button
-                        onClick={() => cancelBooking(b.id)}
-                        disabled={actionState[b.id]==='sending'}
-                        style={{ ...S.btn, ...S.btnDanger }}
-                      >
-                        {actionState[b.id]==='sending' ? 'Cancelling…' : 'Confirm Cancel & Refund'}
-                      </button>
-                      <button onClick={() => setCancelConfirm(s => ({ ...s, [b.id]: false }))} style={{ ...S.btn, ...S.btnGhost }}>
-                        Never mind
-                      </button>
-                      {actionState[b.id]==='error' && <p style={{ color:'#EA003A', fontSize:'12px', margin:0 }}>Failed — try again</p>}
-                    </div>
-                  )}
                 </div>
               )
             })}

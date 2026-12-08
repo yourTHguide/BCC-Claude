@@ -171,10 +171,13 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   } catch { /* Bókun copy not available on this database */ }
   const [{ data: owedWeb }, { data: owedOta }] = await Promise.all([
     db.from('bookings').select('id').eq('booking_status', 'didnt_happen_refund_owed'),
-    db.from('ota_bookings').select('id').eq('booking_status', 'didnt_happen_refund_owed'),
+    db.from('ota_bookings').select('id, guest_name, source, quantity, event_date').eq('booking_status', 'didnt_happen_refund_owed'),
   ])
-  const owed = (owedWeb ?? []).length + (owedOta ?? []).length
+  const owed = (owedWeb ?? []).length
   if (owed) todo.push({ id: 'refunds-owed', level: 'blue', title: `${owed} refund${owed === 1 ? '' : 's'} owed (night didn’t happen)`, href: '/dashboard?tab=operations', action: 'Settle' })
+  // OTA refunds are done on the platform; each stays here until marked done (Change booking panel).
+  const PLATFORM: Record<string, string> = { airbnb: 'Airbnb', getyourguide: 'GetYourGuide', viator: 'Viator', klook: 'Klook' }
+  for (const o of (owedOta ?? []) as any[]) todo.push({ id: `ota-refund-${o.id}`, level: 'orange', title: `Refund ${o.guest_name || 'a guest'} on ${PLATFORM[o.source] ?? o.source}`, detail: `${o.quantity ?? 1} guest(s) · ${dateLabel(o.event_date)}`, href: `/dashboard/booking/ota_bookings/${o.id}`, action: 'Done?' })
   if (Number(today.slice(8, 10)) >= 5) {
     const lmStart = monthStart(today, -1)
     const lmEnd = addDaysISO(monthStart(today, 0), -1)
