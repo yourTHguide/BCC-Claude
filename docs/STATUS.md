@@ -48,7 +48,7 @@ Merged (PR #37, then the time-budget and NYE fixes on main). Runs every 10 minut
 - 7 PM decision: guests, money in (website paid + OTA estimated from past payouts per platform, marked est.), usual night cost, margin, parties / solos / no-show rates, the van suggestion and the van panel.
 - 8 PM checklist: host, Van 2 host (when Van 2 runs), meet-up, guest WhatsApp group, every venue told. Red to-do on Mission Control after 6 PM until done.
 - Venues: message written for each route stop; one tap opens WhatsApp or LINE (per venue, remembered) with it ready, then Mark as told.
-- Needs migration `20261214000001_tonight_venues.sql` (two new tables, `venue_channels` and `venue_notices`) — **not applied**; apply before merging.
+- Tables `venue_channels` and `venue_notices` (migration `20261214000001_tonight_venues.sql`) applied to production 9 Dec 2026: empty, service-role only. Still to do: push and merge the branch.
 
 ## Host report
 

@@ -1,5 +1,5 @@
 -- Tonight checklist (ops Phase 3, 9 Dec 2026). Two new tables, nothing
--- existing changes. NOT APPLIED yet (needs the owner's go-ahead).
+-- existing changes. APPLIED to production 9 Dec 2026 (owner go-ahead).
 --   venue_channels  how each venue gets tonight's numbers: its WhatsApp or
 --                   LINE group (owner, 8 Dec 2026). Keyed by the venue name
 --                   used in event_dates.venue_route.
