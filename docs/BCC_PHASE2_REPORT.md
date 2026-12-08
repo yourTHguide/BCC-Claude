@@ -15,6 +15,8 @@ Branch `bcc/phase2-operating-terms`, cut from production `main` (`7b66602`). Sco
 | Capacity | `capacity` existed per date (dashboard → Products → dates) but was never enforced. | When a date has a capacity, seats taken (confirmed direct bookings + OTA bookings, exactly the count the dashboard shows) are subtracted. The calendar caps the ticket stepper at seats left and hides full nights. Checkout refuses orders that don't fit ("Only 2 spots left for this date"). No capacity set = no limit, as before. Capacity is never raised automatically. |
 | Error message | Any refusal showed "Something went wrong" | The guest sees checkout's reason (closed / full / not open) |
 
+> **Update 8 Dec 2026:** the standard is now **10 seats (1 van)**, or 20 with 2 vans. Since 4 Dec 2026 the database trigger `bcc_night_van_defaults` gives every new Club Crawl night 1 van / 10 seats, and all future nights were moved to 10 or 20. The 12-seat figures below are historical.
+
 **Action for you:** set each date's capacity in the dashboard (usually 12; raise to ~22 only when a second van is arranged). Until a capacity is set, a date stays unlimited, as it is today.
 
 ## Changed files and pages
@@ -36,7 +38,7 @@ Branch `bcc/phase2-operating-terms`, cut from production `main` (`7b66602`). Sco
 | `next.config.js` | Redirects | Retired night pages → `/weekends` |
 | `app/booking-success/BookingSuccessClient.tsx` | `/booking-success` | Late-arrival step |
 | `emails/confirmed-meetup.ts` | "Tonight is confirmed" email (BCC) | Confirmed dress code, ID line, late-arrival note. BEST text unchanged. |
-| `supabase/production/bcc_phase2_product_content.sql` + rollback | Confirmation-email lists, `/events/bangkok-club-crawl` | **Not applied.** Run only after approval. |
+| `supabase/production/bcc_phase2_product_content.sql` + rollback | Confirmation-email lists, `/events/bangkok-club-crawl` | Applied 17 Nov 2026 (Phase 2 release). |
 
 ## Before → after (main copy)
 

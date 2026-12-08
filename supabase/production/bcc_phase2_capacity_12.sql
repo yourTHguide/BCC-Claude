@@ -1,3 +1,6 @@
+-- HISTORICAL, DO NOT RE-RUN. Applied 17 Nov 2026. Superseded on 4 Dec 2026 by
+-- migrations/20261204000001_vans_standard.sql: the standard is now 10 seats
+-- (1 van) or 20 (2 vans), and every future night was moved to 10/20.
 -- BCC Phase 2: standard capacity of 12 per date (one van). PRODUCTION.
 -- Approved by Guide 17 Nov 2026: 12 per date; raise to ~22 for a date only
 -- after a second van and staffing are confirmed (via the dashboard).

@@ -1,4 +1,5 @@
--- Bókun sync schedule — PRODUCTION. NOT APPLIED YET: only with the owner's
+-- Bókun sync schedule — PRODUCTION. NOT APPLIED YET (still true 8 Dec 2026;
+-- automatic import approved by the owner, planned for ops Phase 2): only with the owner's
 -- go-ahead, after migration 20261127000001_bokun_sync_shadow is applied and
 -- the code is live on production.
 --

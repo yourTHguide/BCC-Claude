@@ -27,6 +27,8 @@ Matches the approved terms:
 - **Never raised automatically.** Only a person changes it.
 
 **Operator checklist:**
+> **Update 8 Dec 2026:** the standard is now **10 seats (1 van)**, or 20 with 2 vans. Since 4 Dec 2026 the database trigger `bcc_night_van_defaults` gives every new Club Crawl night 1 van / 10 seats, and all future nights were moved to 10 or 20. The 12-seat figures below are historical.
+
 1. **Standard is 12 per date** (one van). Set on all upcoming dates at release. Dates added later (schedule extend / Add date) start with **no capacity** = unlimited, so set 12 on each new date: Dashboard → **Products** → **Bangkok Club Crawl** → dates table → **Edit** → **Capacity 12** → Save.
 2. Raise a date to **22** only **after the second van and staffing are confirmed** for that date: Edit → Capacity **22** → Save.
 3. Second van falls through → set it back to **12**. Existing bookings are kept; it only stops new sales above 12.

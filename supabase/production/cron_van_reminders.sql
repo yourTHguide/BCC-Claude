@@ -1,4 +1,7 @@
--- Van reminders — PRODUCTION. NOT APPLIED YET (owner go-ahead with Phase 3D).
+-- Van reminders and ops timers — PRODUCTION. APPLIED: all six jobs below are
+-- active in production (checked in cron.job on 8 Dec 2026). Do not re-run.
+-- mission-control-digest is to be dropped (owner, 8 Dec 2026): see
+-- cron_drop_daily_digest.sql.
 -- 7 PM and 8 PM Bangkok (12:00 and 13:00 UTC) the database calls
 -- /api/cron/van-reminders, which emails the owner tonight's van numbers
 -- (7 PM: every night with guests; 8 PM: only if van 2 is still open with
@@ -37,6 +40,7 @@ SELECT cron.schedule('booking-options-timers', '17 * * * *', $job$
 $job$);
 
 -- 9 AM Bangkok (02:00 UTC): Mission Control to-do email, only when something is waiting.
+-- TO BE DROPPED (owner, 8 Dec 2026): replaced by one 7 PM email. cron_drop_daily_digest.sql
 SELECT cron.schedule('mission-control-digest', '0 2 * * *', $job$
   SELECT net.http_post(
     url     := replace((SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'van_reminder_url'), '/van-reminders', '/daily-digest'),

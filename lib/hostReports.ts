@@ -49,6 +49,30 @@ export function routeVenues(venueRoute: Record<string, string> | null | undefine
   return ['venue1', 'venue2', 'venue3', 'venue4'].map((k) => (venueRoute?.[k] ?? '').trim()).filter(Boolean)
 }
 
+// Route stops with their slot key (venue1…venue4), skipping empty slots.
+export const VENUE_KEYS = ['venue1', 'venue2', 'venue3', 'venue4']
+export function routeStops(venueRoute: Record<string, string> | null | undefined): { key: string; venue: string }[] {
+  return VENUE_KEYS.map((key) => ({ key, venue: (venueRoute?.[key] ?? '').trim() })).filter((s) => s.venue)
+}
+
+// Guests counted at each stop, as sent with the report: { venue1: 8, … }.
+// Only route slots and whole numbers 0–200 are kept.
+export function cleanVenueCounts(input: any, stops: { key: string }[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const { key } of stops) {
+    const raw = input?.[key]
+    if (raw === '' || raw == null) continue
+    const n = Number(raw)
+    if (Number.isInteger(n) && n >= 0 && n <= 200) out[key] = n
+  }
+  return out
+}
+
+// Route stops with no guest count yet (the report can't be submitted until each has one; 0 is fine).
+export function missingVenueCounts(stops: { key: string; venue: string }[], counted: Record<string, number>): string[] {
+  return stops.filter((s) => counted[s.key] == null).map((s) => s.venue)
+}
+
 export const guestKey = (g: Pick<DoorGuest, 'table' | 'id'>) => `${g.table}:${g.id}`
 
 // A blank report for the night, pre-filled with the guest list and route.

@@ -35,6 +35,8 @@ beforeEach(() => {
   db.insertRow('ota_bookings', { id: 'o1', event_date: ev.event_date, night_slug: 'tgif', guest_name: 'Ben', quantity: 1, attendance_status: 'no_show', source: 'airbnb' })
 })
 
+// Guests per venue, required to submit (route: Levels, Sugar Club).
+const COUNTS = { venueCounts: { venue1: 8, venue2: 6 } }
 const ctx = { params: { id: '22222222-2222-4222-8222-222222222222', eventId: '22222222-2222-4222-8222-222222222222' } }
 async function call(handler: any, method: string, body?: any, url = 'http://localhost/x') {
   const init: any = { method }
@@ -86,7 +88,7 @@ test('report: pre-filled guests and venues, draft autosave, submit locks it and 
   assert.deepEqual([saved.status, saved.guests[0].name, saved.guests[0].tags, saved.guests[0].nextStop], ['draft', 'Ann', ['travelling', 'vip'], 'Phuket'], 'names come from the guest list; unknown tags dropped')
 
   assert.equal((await call(report.POST, 'POST', draft)).status, 400, 'needs a vibe line')
-  const final = { ...draft, vibe: 'Great energy, full clubs', venues: [{ venue: 'Levels', comment: 'Packed <b>' }], incidents: [{ type: 'medical', what: 'Guest fainted <script>', action: 'Water, taxi home' }, { type: 'other', what: '' }] }
+  const final = { ...draft, ...COUNTS, vibe: 'Great energy, full clubs', venues: [{ venue: 'Levels', comment: 'Packed <b>' }], incidents: [{ type: 'medical', what: 'Guest fainted <script>', action: 'Water, taxi home' }, { type: 'other', what: '' }] }
   const s = await call(report.POST, 'POST', final)
   assert.equal(s.status, 200, JSON.stringify(s.json))
   const rep = db.tables.host_reports[0]
@@ -142,7 +144,7 @@ test('owner review: approve copies into expenses; reject never counts; pay only 
   ;(globalThis as any).__admin = ICE
   let mine = await call(earnings.GET, 'GET')
   assert.deepEqual([mine.json.nights[0].state, mine.json.totals.reportsDue], ['report_due', 1])
-  await call(report.POST, 'POST', { vibe: 'Good night' })
+  await call(report.POST, 'POST', { ...COUNTS, vibe: 'Good night' })
   mine = await call(earnings.GET, 'GET')
   assert.deepEqual([mine.json.nights[0].state, mine.json.nights[0].fee, mine.json.nights[0].expenses, mine.json.nights[0].total, mine.json.totals.readyToPay], ['ready_to_pay', 1800, 600, 2400, 2400])
   assert.equal(JSON.stringify(mine.json).includes('1200'), false, 'no ticket prices')
@@ -158,7 +160,7 @@ test('owner review: approve copies into expenses; reject never counts; pay only 
 test('a pending expense blocks Mark paid; the host can remove only their own pending expense', async () => {
   await call(expenses.POST, 'POST', expenseForm({ file: { type: 'application/pdf', bytes: 100 } }))
   const exp = db.tables.host_expenses[0]
-  await call(report.POST, 'POST', { vibe: 'Fine' })
+  await call(report.POST, 'POST', { ...COUNTS, vibe: 'Fine' })
   ;(globalThis as any).__admin = undefined
   await call(review.POST, 'POST', { action: 'set_fee', amount: 1500 })
   assert.match((await call(review.POST, 'POST', { action: 'mark_paid' })).json.error, /expenses first/)
@@ -194,11 +196,11 @@ test('two hosts: both see the night, each writes their own report and is paid se
   const listed = await call(hostEvents.GET, 'GET', undefined, 'http://localhost/api/admin/host/events')
   assert.ok(listed.json.events.some((e: any) => e.id === ev.id), 'second host sees the night')
   assert.equal((await call(night.GET, 'GET')).status, 200)
-  await call(report.POST, 'POST', { vibe: 'Van 2 was wild' })
+  await call(report.POST, 'POST', { ...COUNTS, vibe: 'Van 2 was wild' })
   ;(globalThis as any).__admin = ICE
   const iceDraft = await call(report.GET, 'GET')
   assert.equal(iceDraft.json.status, 'none', 'Ice has her own (empty) report')
-  await call(report.POST, 'POST', { vibe: 'Van 1 smooth' })
+  await call(report.POST, 'POST', { ...COUNTS, vibe: 'Van 1 smooth' })
   assert.equal(db.tables.host_reports.length, 2)
 
   ;(globalThis as any).__admin = undefined
@@ -302,4 +304,34 @@ test('guests at each venue: host counts on the night; owner sees per host + tota
   ;(globalThis as any).__admin = { userId: 'o', role: 'owner', email: 'o@example.test', displayName: 'Guide' }
   const o = await call(review.GET, 'GET')
   assert.deepEqual(o.json.venueCounts.map((v: any) => [v.venue, v.total, v.counted]), [['Levels', 12, true], ['Sugar Club', 6, true]])
+})
+
+test('report needs guests at every route venue (0 allowed); counts are shared with the Brief tab count', async () => {
+  const venues = await import('../app/api/admin/host/events/[id]/venues/route.ts')
+  const g = await call(report.GET, 'GET')
+  assert.deepEqual(g.json.stops, [{ key: 'venue1', venue: 'Levels' }, { key: 'venue2', venue: 'Sugar Club' }])
+  // Counted live on the Brief tab: shows up in the report.
+  await call(venues.POST, 'POST', { venueKey: 'venue1', guests: 9 })
+  assert.deepEqual((await call(report.GET, 'GET')).json.venueCounts, { venue1: 9 })
+
+  const r = await call(report.POST, 'POST', { vibe: 'Good night' })
+  assert.equal(r.status, 400)
+  assert.deepEqual(r.json.missingVenues, ['Sugar Club'])
+  assert.match(r.json.error, /guests at Sugar Club/)
+  assert.equal(db.tables.host_reports?.length ?? 0, 0, 'nothing submitted')
+
+  // Bad numbers are ignored, not saved.
+  assert.equal((await call(report.POST, 'POST', { vibe: 'Good night', venueCounts: { venue2: -3, venue3: 4 } })).status, 400)
+
+  // A draft saves the count; the Brief tab sees it; 0 is a valid count.
+  await call(report.PUT, 'PUT', { vibe: 'Good night', venueCounts: { venue2: '0' } })
+  assert.deepEqual((await call(venues.GET, 'GET')).json.byVenue, { Levels: 9, 'Sugar Club': 0 })
+  const ok = await call(report.POST, 'POST', { vibe: 'Good night', venueCounts: { venue1: 10 } })
+  assert.equal(ok.status, 200, JSON.stringify(ok.json))
+  assert.deepEqual(db.tables.venue_counts.map((v: any) => [v.venue, v.guests]).sort(), [['Levels', 10], ['Sugar Club', 0]])
+})
+
+test('a night with no route needs no venue counts', async () => {
+  ev.venue_route = {}
+  assert.equal((await call(report.POST, 'POST', { vibe: 'Good night' })).status, 200)
 })

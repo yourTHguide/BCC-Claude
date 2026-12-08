@@ -1,6 +1,7 @@
 -- BCC Phase 2 — product_content for bangkok-club-crawl — PRODUCTION.
--- STATUS: NOT APPLIED. Run only after Guide approves Phase 2 (it changes live
--- data immediately, independent of any deploy). Rollback:
+-- STATUS: APPLIED in the Phase 2 release (17 Nov 2026, BCC_PHASE2_RELEASE.md
+-- step 3). Historical, do not re-run. (Original note: it changes live
+-- data immediately, independent of any deploy.) Rollback:
 -- supabase/rollback/bcc_phase2_product_content_down.sql
 --
 -- Why: these rows feed the booking confirmation email (What's Included / Not

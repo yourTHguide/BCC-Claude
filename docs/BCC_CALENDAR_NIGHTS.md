@@ -9,7 +9,7 @@ Bangkok Club Crawl only. Owner/admin only (hosts can't add nights).
     - **TGIF Bangkok**;
     - **Signature Night**;
     - **Special theme** (you type the name, e.g. "Songkran Crawl").
-  - **Price** (default ฿1,200), **start time** (default 9:30 PM) and **seats** (default 12).
+  - **Price** (default ฿1,200), **start time** (default 9:30 PM) and **seats** (default 10 = 1 van; 20 with 2 vans).
   - **On sale:** ON = guests can see and book it on the website. OFF = hidden; it exists for the team, e.g. to hold OTA bookings, and can be switched ON later.
 - **One Club Crawl night per date.** If the date already has one, the form says so and you open that night instead.
 - **"Open Date / Close Date" is now an ON/OFF switch** on each night (same meaning as before).
