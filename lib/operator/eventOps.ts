@@ -49,6 +49,8 @@ export interface EventInstance {
   hostFeeFinal: number | null
   startTime: string | null
   productName: string | null
+  /** Club Crawl night: links to the shared Tonight page and van panel (ops Phase 5). */
+  isClubCrawl: boolean
   // Added for Phase 2B (Calendar/Instances) — scheduling fields Phase 2A
   // never needed. Same row, same function, no second query type.
   capacity: number | null
@@ -68,7 +70,7 @@ export async function getEventInstance(id: string): Promise<EventInstance | null
   const { data, error } = await supabase
     .from('event_dates')
     .select(
-      'id, event_date, night_slug, night_name, is_open, host_assigned, operation_verdict, meet_up_location, whatsapp_group_link, venue_route, van_or_taxi_contact, special_notes, host_payment_status, host_fee_final, start_time_override, capacity, price_override, products(default_start_time, name, default_price)'
+      'id, event_date, night_slug, night_name, is_open, host_assigned, operation_verdict, meet_up_location, whatsapp_group_link, venue_route, van_or_taxi_contact, special_notes, host_payment_status, host_fee_final, start_time_override, capacity, price_override, products(default_start_time, name, default_price, slug)'
     )
     .eq('id', id)
     .maybeSingle()
@@ -95,6 +97,7 @@ export async function getEventInstance(id: string): Promise<EventInstance | null
     hostFeeFinal: e.host_fee_final ?? null,
     startTime: formatStartTime12h(e.start_time_override ?? e.products?.default_start_time ?? null),
     productName: e.products?.name ?? null,
+    isClubCrawl: e.products?.slug === 'bangkok-club-crawl',
     capacity: e.capacity ?? null,
     priceOverride: e.price_override ?? null,
     defaultPrice: e.products?.default_price ?? null,

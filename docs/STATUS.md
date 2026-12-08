@@ -59,6 +59,14 @@ Merged (PR #37, then the time-budget and NYE fixes on main). Runs every 10 minut
 4. Save as credit — website only (owner, 9 Dec 2026: OTA money stays with the platform).
 Same-day rule: refunds locked from 7 PM on the night; the owner can override. No database change needed.
 
+## /operator and /dashboard: shared core, first slice (branch `bcc/ops-phase3`, Phase 5, not live yet)
+
+Owner's choice 9 Dec 2026: first slice only, nothing removed yet.
+- /operator home: Club Crawl "Needs you" (Mission Control's red and orange to-dos) and "What the system did"; today's nights open the Tonight screen (Club Crawl) or their night page (other brands).
+- /operator night page: Club Crawl nights link to the Tonight screen.
+- /operator Bookings: Club Crawl bookings (website and OTA) open the Change booking panel; other brands keep their own Reschedule / Cancel.
+- Still duplicated, to retire later one at a time: the Bookings screens, the calendar / night panels.
+
 ## Host report
 
 - Hosts must enter guests per venue for every route stop (0 allowed) before submitting. Same numbers as the live count on the Brief tab (`venue_counts`). From branch `bcc/ops-phase1`.
@@ -71,4 +79,4 @@ Mockups: https://claude.ai/artifact/GwUizCzT3egV6fKhNkYjtt
 2. Bókun automatic import; Van 2 opens for sale over 10; 7 PM rule (Van 2 needs 4; 11–12 total with Van 2 short → one bigger van, 12 seats).
 3. Mission Control hub: 7 PM decision, 8 PM checklist, venue messages by WhatsApp or LINE, one 7 PM email.
 4. One Change booking panel (4 options) for website and OTA bookings.
-5. `/operator` (all BNT) and `/dashboard` (Club Crawl) on one shared core.
+5. `/operator` (all BNT) and `/dashboard` (Club Crawl) on one shared core — first slice built (links both doors to the same screens).

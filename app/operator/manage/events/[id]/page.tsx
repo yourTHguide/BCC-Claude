@@ -33,6 +33,16 @@ export default async function EventOverviewPage({ params }: { params: { id: stri
       </p>
 
       <OverviewControls id={instance.id} isOpen={instance.isOpen} hostAssigned={instance.hostAssigned} operationVerdict={instance.operationVerdict} />
+      {/* Club Crawl: the shared Tonight screen (7 PM decision, 8 PM checklist, vans, venues) — ops Phase 5. */}
+      {instance.isClubCrawl && instance.eventDate >= bangkokToday() && (
+        <a href={`/dashboard/tonight/${instance.id}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '13px 14px', marginBottom: '16px', background: T.accentSoft, border: '1px solid rgba(245,121,58,0.3)', borderRadius: T.radiusSm, color: T.text, textDecoration: 'none' }}>
+          <span>
+            <span style={{ display: 'block', fontSize: '13.5px', fontWeight: 600 }}>Vans, 7 PM decision &amp; 8 PM checklist</span>
+            <span style={{ display: 'block', fontSize: '12px', color: T.textMuted }}>Money (est.), venue messages by WhatsApp or LINE</span>
+          </span>
+          <span style={{ color: T.accent, fontWeight: 600 }}>→</span>
+        </a>
+      )}
       {canMove && <MoveEventControl id={instance.id} eventDate={instance.eventDate} nightName={instance.nightName} guests={ops.totalGuests} />}
 
       <p style={{ ...eyebrow(T.textFaint), marginBottom: '9px' }}>At a Glance</p>

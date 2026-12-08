@@ -30,6 +30,8 @@ export interface TodayEvent {
   isOpen: boolean
   startTime: string | null
   meetUpLocation: string | null
+  /** Club Crawl night: opens the shared Tonight page (ops Phase 5). */
+  isClubCrawl: boolean
   confirmedGuests: number
   otaGuests: number
 }
@@ -46,7 +48,7 @@ export async function getTodaysEvents(): Promise<TodayEvent[]> {
   const { data, error } = await supabase
     .from('event_dates')
     .select(
-      'id, event_date, night_name, night_slug, is_open, start_time_override, meet_up_location, products(default_start_time)'
+      'id, event_date, night_name, night_slug, is_open, start_time_override, meet_up_location, products(default_start_time, slug)'
     )
     .eq('event_date', today)
     .order('night_name', { ascending: true })
@@ -84,6 +86,7 @@ export async function getTodaysEvents(): Promise<TodayEvent[]> {
     isOpen: e.is_open,
     startTime: formatStartTime12h(e.start_time_override ?? e.products?.default_start_time ?? null),
     meetUpLocation: e.meet_up_location ?? null,
+    isClubCrawl: e.products?.slug === 'bangkok-club-crawl',
     confirmedGuests: confirmedBySlug.get(e.night_slug) ?? 0,
     otaGuests: otaBySlug.get(e.night_slug) ?? 0,
   }))

@@ -288,9 +288,16 @@ function BookingSheet({ row, targets, isOwner, onClose, onDone }: { row: Booking
           </details>
         )}
 
-        {!isWebsite && (
+        {/* Club Crawl bookings (website and OTA) use the shared Change booking panel (ops Phase 5). */}
+        {row.isClubCrawl && isOwner && (
+          <a href={`/dashboard/booking/${isWebsite ? 'bookings' : 'ota_bookings'}/${row.id}`} style={{ ...secondary, display: 'block', textAlign: 'center', textDecoration: 'none', color: T.accent }}>
+            Change booking — refund, move, propose a date{isWebsite ? ', credit' : ''}
+          </a>
+        )}
+
+        {!isWebsite && !row.isClubCrawl && (
           <p style={{ fontSize: '12.5px', color: T.textMuted, lineHeight: 1.5 }}>
-            {row.sourceLabel} booking — reschedule or refund it on {row.sourceLabel}. Recording those changes here comes in the next update.
+            {row.sourceLabel} booking — reschedule or refund it on {row.sourceLabel}.
           </p>
         )}
 
@@ -298,7 +305,7 @@ function BookingSheet({ row, targets, isOwner, onClose, onDone }: { row: Booking
           <p style={{ fontSize: '12.5px', color: T.textMuted }}>Only the owner can reschedule, cancel or refund bookings.</p>
         )}
 
-        {isOwner && isActive && action === null && (
+        {isOwner && isActive && action === null && !row.isClubCrawl && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
             <button type="button" onClick={() => setAction('reschedule')} style={secondary}>Reschedule</button>
             <button type="button" onClick={() => setAction('cancel')} style={{ ...secondary, color: T.statusRed }}>Cancel / refund</button>

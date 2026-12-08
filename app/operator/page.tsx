@@ -3,6 +3,8 @@ import { Bell, ChevronRight, CalendarDays, ListChecks, Users, CheckCircle2, Cale
 import { getAdminUser } from '@/lib/admin-auth'
 import { getTodaysEvents, getOpenOperationalItems, REASON_COLOR } from '@/lib/operator/queue'
 import { operatorTheme as T, eyebrow } from '@/lib/operator/theme'
+import { buildMissionControl } from '@/lib/missionControl'
+import { getServiceSupabase } from '@/lib/supabase'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,7 +32,14 @@ function greeting(): string {
 
 export default async function OperatorHomePage() {
   const admin = await getAdminUser()
-  const [todaysEvents, queueItems] = await Promise.all([getTodaysEvents(), getOpenOperationalItems()])
+  // Club Crawl's Mission Control is the shared core (ops Phase 5): the same
+  // to-dos and activity as /dashboard, so nothing is worked out twice.
+  const [todaysEvents, queueItems, mc] = await Promise.all([
+    getTodaysEvents(), getOpenOperationalItems(),
+    buildMissionControl(getServiceSupabase()).catch((err) => { console.error('operator home: mission control', err); return null }),
+  ])
+  const mcTodo = (mc?.todo ?? []).filter((t) => t.level === 'red' || t.level === 'orange')
+  const MC_CAP = 4
 
   const liveCount = todaysEvents.filter((e) => e.isOpen).length
   const todaysGuests = todaysEvents.reduce((sum, e) => sum + e.confirmedGuests + e.otaGuests, 0)
@@ -67,6 +76,8 @@ export default async function OperatorHomePage() {
       chip: e.isOpen
         ? { label: 'LIVE', color: T.statusGreen, bg: T.statusGreenSoft }
         : { label: 'Closed', color: T.textMuted, bg: T.chipBg },
+      // Club Crawl opens the shared Tonight screen; other brands their night page.
+      href: e.isClubCrawl ? `/dashboard/tonight/${e.id}` : `/operator/manage/events/${e.id}`,
     }
   }
 
@@ -209,6 +220,43 @@ export default async function OperatorHomePage() {
           )
         })}
       </div>
+
+      {/* Club Crawl · Mission Control (shared core, ops Phase 5) */}
+      {mc && (
+        <>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '8px' }}>
+            <p style={{ ...eyebrow(T.textFaint), margin: 0 }}>Club Crawl · Needs you</p>
+            <Link href="/dashboard" style={{ fontSize: '12px', color: T.accent, textDecoration: 'none' }}>Mission Control</Link>
+          </div>
+          <div style={{ marginBottom: '18px' }}>
+            {mcTodo.length === 0 && <p style={{ fontSize: '13px', color: T.textFaint, padding: '6px 0' }}>Nothing urgent for Club Crawl{mc.todo.length ? ` · ${mc.todo.length} smaller item${mc.todo.length === 1 ? '' : 's'} on Mission Control` : ''}.</p>}
+            {mcTodo.slice(0, MC_CAP).map((t) => (
+              <Link key={t.id} href={t.href} style={{ display: 'flex', alignItems: 'center', gap: '11px', padding: '10px 4px', borderBottom: `1px solid ${T.border}`, textDecoration: 'none', color: 'inherit' }}>
+                <span style={{ width: '3px', height: '28px', borderRadius: '2px', flexShrink: 0, background: t.level === 'red' ? T.statusRed : T.statusAmber }} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <p style={{ fontSize: '13.5px', fontWeight: 600, margin: '0 0 2px' }}>{t.title}</p>
+                  {t.detail && <p style={{ fontSize: '12px', color: T.textMuted, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.detail}</p>}
+                </div>
+                <span style={{ fontSize: '11px', color: T.accent, flexShrink: 0 }}>{t.action} →</span>
+              </Link>
+            ))}
+            {mcTodo.length > MC_CAP && <Link href="/dashboard" style={{ display: 'block', fontSize: '12px', color: T.accent, padding: '8px 4px', textDecoration: 'none' }}>+{mcTodo.length - MC_CAP} more on Mission Control</Link>}
+          </div>
+          {mc.activity.length > 0 && (
+            <>
+              <p style={{ ...eyebrow(T.textFaint), marginBottom: '8px' }}>What the system did · 24 h</p>
+              <div style={{ marginBottom: '18px' }}>
+                {mc.activity.slice(0, 4).map((a, i) => (
+                  <div key={i} style={{ display: 'flex', gap: '10px', padding: '7px 4px', borderBottom: `1px solid ${T.border}`, fontSize: '12.5px' }}>
+                    <span style={{ color: T.textFaint, width: '40px', flexShrink: 0 }}>{new Date(a.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}</span>
+                    <span style={{ color: ['needs_owner', 'over_capacity'].includes(a.kind) ? T.statusAmber : T.text, minWidth: 0, overflowWrap: 'anywhere' }}>{a.summary}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
 
       {/* Work In Progress — fixed 2-column grid, not a horizontal scroller:
           with the preview capped to 2 cards they fit the 390px frame without

@@ -84,6 +84,8 @@ export interface BookingRow {
   nightName: string
   productId: string | null
   productName: string | null
+  /** Club Crawl booking: opens the shared Change booking panel (ops Phase 5). */
+  isClubCrawl: boolean
   guestName: string
   attendees: string[]
   email: string | null
@@ -172,7 +174,7 @@ export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageD
       .gte('event_date', range.from).lte('event_date', range.to)
       .order('event_date', { ascending: true })
       .limit(1000),
-    supabase.from('products').select('id, name, status').order('name', { ascending: true }),
+    supabase.from('products').select('id, name, status, slug').order('name', { ascending: true }),
     supabase.from('event_dates').select('id, event_date, night_slug, night_name, product_id, capacity, is_open').gte('event_date', today).lte('event_date', addDaysISO(today, 180)).order('event_date', { ascending: true }),
   ])
 
@@ -180,6 +182,7 @@ export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageD
   if (error) console.error('lib/operator/bookings load error:', error)
 
   const productName = new Map<string, string>((pRes.data ?? []).map((p: any) => [p.id, p.name]))
+  const bccIds = new Set((pRes.data ?? []).filter((p: any) => p.slug === 'bangkok-club-crawl').map((p: any) => p.id))
   const events = (evRes.data ?? []) as any[]
   const eventById = new Map(events.map((e) => [e.id, e]))
   const eventBySlot = new Map(events.map((e) => [`${e.event_date}|${e.night_slug}`, e]))
@@ -193,7 +196,7 @@ export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageD
       kind: 'website', id: b.id,
       eventKey: ev?.id ?? `${b.event_date}|${b.night_slug}`, eventId: ev?.id ?? b.event_id ?? null,
       eventDate: b.event_date, nightSlug: b.night_slug, nightName: b.night_name ?? ev?.night_name ?? b.night_slug,
-      productId: pid, productName: pid ? productName.get(pid) ?? null : null,
+      productId: pid, productName: pid ? productName.get(pid) ?? null : null, isClubCrawl: !!pid && bccIds.has(pid),
       guestName: b.guest_name || 'Guest',
       attendees: [...(b.booking_attendees ?? [])].sort((x: any, y: any) => (x.position ?? 0) - (y.position ?? 0)).map((a: any) => a.full_name).filter(Boolean),
       email: b.guest_email ?? null, whatsapp: b.guest_whatsapp ?? b.guest_phone ?? null,
@@ -211,7 +214,7 @@ export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageD
       kind: 'ota', id: o.id,
       eventKey: ev?.id ?? `${o.event_date}|${o.night_slug}`, eventId: ev?.id ?? null,
       eventDate: o.event_date, nightSlug: o.night_slug, nightName: ev?.night_name ?? o.night_slug,
-      productId: pid, productName: pid ? productName.get(pid) ?? null : null,
+      productId: pid, productName: pid ? productName.get(pid) ?? null : null, isClubCrawl: !!pid && bccIds.has(pid),
       guestName: o.guest_name || 'Guest', attendees: [],
       email: o.guest_email ?? null, whatsapp: null,
       quantity: o.quantity ?? 1, totalPaid: o.total_paid ?? 0,
