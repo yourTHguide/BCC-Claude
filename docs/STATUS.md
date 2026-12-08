@@ -1,7 +1,7 @@
 # What's live — Bangkok Club Crawl ops
 
 One page for "is this actually running?". Checked against production on
-**8 Dec 2026** (Supabase `cron.job`, `pg_trigger`, `event_dates`). When this
+**9 Dec 2026** (Supabase `cron.job`, `pg_trigger`, `event_dates`). When this
 page and an older doc disagree, this page wins; update it when something changes.
 
 ## Seats and vans
@@ -15,8 +15,8 @@ page and an older doc disagree, this page wins; update it when something changes
 
 | Job | When (Bangkok) | What | Source file |
 |---|---|---|---|
-| `van-reminder-7pm` | 7:00 PM daily | Owner email: vans + suggestion, money (est.), 8 PM checklist (checklist part from branch `bcc/ops-phase3`) | `supabase/production/cron_van_reminders.sql` |
-| `van-reminder-8pm` | 8:00 PM daily | Owner email, only if Van 2 is undecided or the checklist isn't done (checklist part from `bcc/ops-phase3`) | same |
+| `van-reminder-7pm` | 7:00 PM daily | Owner email: vans + suggestion, money (est.), 8 PM checklist | `supabase/production/cron_van_reminders.sql` |
+| `van-reminder-8pm` | 8:00 PM daily | Owner email, only if Van 2 is undecided or the checklist isn't done | same |
 | `booking-options-timers` | hourly (:17) | Van-short options: 24 h reminder, 48 h credit | same |
 | `review-requests` | 2:00 PM daily | Review emails for last night's checked-in website guests | same |
 | `night-joins-recheck` | every 15 min | Re-checks /night entries against Bókun | same |
@@ -42,24 +42,24 @@ Not scheduled:
 
 Merged (PR #37, then the time-budget and NYE fixes on main). Runs every 10 minutes; each run stops by 45 s and the rest continues on the next run. Everything it does is written to `ops_activity` and shown on Mission Control ("What the system did"). Rules: `docs/BOKUN_SYNC_PLAN.md` → Live mode. Special nights (Halloween, NYE) take OTA guests on their date.
 
-## Tonight page (branch `bcc/ops-phase3`, not live yet)
+## Tonight page (live 9 Dec 2026)
 
 `/dashboard/tonight/<night>` — opened from the Tonight card on Mission Control:
 - 7 PM decision: guests, money in (website paid + OTA estimated from past payouts per platform, marked est.), usual night cost, margin, parties / solos / no-show rates, the van suggestion and the van panel.
 - 8 PM checklist: host, Van 2 host (when Van 2 runs), meet-up, guest WhatsApp group, every venue told. Red to-do on Mission Control after 6 PM until done.
 - Venues: message written for each route stop; one tap opens WhatsApp or LINE (per venue, remembered) with it ready, then Mark as told.
-- Tables `venue_channels` and `venue_notices` (migration `20261214000001_tonight_venues.sql`) applied to production 9 Dec 2026: empty, service-role only. Still to do: push and merge the branch.
+- Tables `venue_channels` and `venue_notices` (migration `20261214000001_tonight_venues.sql`) applied to production 9 Dec 2026, service-role only.
 
-## Change booking panel (branch `bcc/ops-phase3`, Phase 4, not live yet)
+## Change booking panel (Phase 4, live 9 Dec 2026)
 
-`/dashboard/booking/<bookings|ota_bookings>/<id>` — the **Change** button on every guest in the night panel and on the Bookings tab. Four options:
+`/dashboard/booking/<bookings|ota_bookings>/<id>` — the **Change** button on every guest in the night panel and on the Bookings tab, the OTA guests listed in the van panel's options box, and each guest request (`/dashboard/requests`). Four options:
 1. Cancel with refund — website: Stripe (or by hand without a card payment). OTA: "refund owed on the platform", an orange to-do on Mission Control until you tap Refund done.
 2. Move now — website guest emailed. OTA moved to the real night (first date kept); the Bókun sync won't move it back; change it on the platform too.
 3. Propose a date — website: the guest's choice link. OTA: a message to paste in the platform inbox.
 4. Save as credit — website only (owner, 9 Dec 2026: OTA money stays with the platform).
 Same-day rule: refunds locked from 7 PM on the night; the owner can override. No database change needed.
 
-## /operator and /dashboard: shared core, first slice (branch `bcc/ops-phase3`, Phase 5, not live yet)
+## /operator and /dashboard: shared core, first slice (Phase 5, live 9 Dec 2026)
 
 Owner's choice 9 Dec 2026: first slice only, nothing removed yet.
 - /operator home: Club Crawl "Needs you" (Mission Control's red and orange to-dos) and "What the system did"; today's nights open the Tonight screen (Club Crawl) or their night page (other brands).
