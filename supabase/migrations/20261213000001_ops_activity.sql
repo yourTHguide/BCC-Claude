@@ -1,4 +1,5 @@
 -- Ops activity (8 Dec 2026). One new table, nothing existing changes.
+-- APPLIED to production 8 Dec 2026 (owner go-ahead).
 -- What the system did by itself (Bókun auto-import, Van 2 auto-open, night
 -- auto-open, alerts), for Mission Control's "What the system did today" and
 -- so each automatic step happens only once per night:
