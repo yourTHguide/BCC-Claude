@@ -98,7 +98,7 @@ test('van controls are owner-only and Club Crawl only', async () => {
   assert.equal((await call(vans.POST, 'http://x', 'POST', { action: 'set_vans', count: 2 }, ctx)).status, 409)
 })
 
-test('reminders: 7 PM summary for tonight once; 8 PM only when van 2 is open with guests; secret required', async () => {
+test('reminders: 7 PM summary for tonight once; 8 PM only while van 2 or the checklist is open; secret required', async () => {
   night.event_date = today
   night.van_count = 2; night.capacity = 20
   book(6, '2026-11-01T00:00:00Z'); book(5, '2026-11-02T00:00:00Z')
@@ -112,10 +112,19 @@ test('reminders: 7 PM summary for tonight once; 8 PM only when van 2 is open wit
   assert.ok(mail[0].html.includes('Van 1: 6 guest(s) ✓ runs') && mail[0].html.includes('Van 2: 5 guest(s) ✓ enough'), mail[0].html)
   assert.equal((await hit('7pm')).json.sent, 0, 'once per night')
 
+  assert.ok(mail[0].html.includes('Before 8 PM:') && mail[0].html.includes('Van 2 host assigned'), 'checklist in the 7 PM email')
+  assert.ok(mail[0].html.includes('/dashboard/tonight/'), 'links to tonight')
+
   const r8 = await hit('8pm')
   assert.equal(r8.json.sent, 1)
-  assert.match(mail[1].subject, /8 PM reminder: decide Van 2/)
+  assert.match(mail[1].subject, /8 PM: tonight still needs you/)
   night.van2_state = 'running'
   db.tables.van_reminders = []
-  assert.equal((await hit('8pm')).json.sent, 0, 'no 8 PM reminder once van 2 is decided')
+  assert.equal((await hit('8pm')).json.sent, 1, 'van 2 decided but the checklist is still open')
+
+  // Everything done: no 8 PM email.
+  Object.assign(night, { host_assigned_2: 'JJ', meet_up_location: 'DOTF', whatsapp_group_link: 'https://chat.whatsapp.com/x', venue_route: { venue1: 'Sing Sing' } })
+  db.insertRow('venue_notices', { event_id: night.id, venue_key: 'venue1', venue: 'Sing Sing', channel: 'line', sent_at: new Date().toISOString() })
+  db.tables.van_reminders = []
+  assert.equal((await hit('8pm')).json.sent, 0, 'nothing left: no 8 PM reminder')
 })

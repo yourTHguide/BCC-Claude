@@ -7,13 +7,15 @@ import { sendEmail } from '@/lib/sendEmail'
 import { loadVanNight } from '@/lib/vanData'
 import { VAN_MIN } from '@/lib/vans'
 import { escapeHtml } from '@/lib/hostReports'
+import { loadTonight } from '@/lib/tonight'
 
 export const dynamic = 'force-dynamic'
 
-// Owner reminders for tonight's Club Crawl nights (Phase 3D), called by
-// pg_cron (supabase/production/cron_van_reminders.sql):
-//   ?kind=7pm → go / no-go summary for every night with guests
-//   ?kind=8pm → only nights where van 2 has guests and is still open
+// Owner emails for tonight's Club Crawl nights, called by pg_cron
+// (supabase/production/cron_van_reminders.sql):
+//   ?kind=7pm → one email: vans + suggestion, money (est.), 8 PM checklist
+//   ?kind=8pm → only if something is still open: Van 2 undecided, or the
+//               8 PM checklist (host, meet-up, guest group, venues) not done
 // Each night is reminded once per kind. Nothing is changed automatically.
 // Auth: "Authorization: Bearer <OPS_CRON_SECRET>" (24+ characters).
 
@@ -43,7 +45,10 @@ export async function POST(req: NextRequest) {
     const d = await loadVanNight(db, n.id)
     if (!d || d.taken === 0) continue
     const s = d.status
-    if (kind === '8pm' && !(s?.van2 && s.van2.guests > 0 && s.van2.state === 'open')) continue
+    const t = await loadTonight(db, n.id).catch(() => null)
+    const missing = (t?.checklist ?? []).filter((c) => !c.ok)
+    const van2Open = !!(s?.van2 && s.van2.guests > 0 && s.van2.state === 'open')
+    if (kind === '8pm' && !van2Open && !missing.length) continue
     // Claim first so a retry never sends twice.
     const { error: cErr } = await db.from('van_reminders').insert({ event_id: n.id, kind })
     if (cErr) continue
@@ -54,16 +59,22 @@ export async function POST(req: NextRequest) {
     line += `Van 1: ${v1.guests} guest(s) ${v1.ok ? '✓ runs' : `— needs ${v1.min} ⚠`}`
     if (s?.van2) line += `<br>Van 2: ${s.van2.guests} guest(s) ${s.van2.state === 'running' ? '✓ running' : s.van2.state === 'closed' ? '(closed)' : s.van2.ok ? '✓ enough — confirm it runs' : `— needs ${s.van2.min} ⚠`}`
     if (kind === '7pm') line += `<br><strong>Suggested:</strong> ${escapeHtml(d.advice.text)}`
-    line += `<br><a href="${process.env.NEXT_PUBLIC_APP_URL ?? ''}/dashboard">Open the calendar →</a></p>`
+    if (kind === '7pm' && t) {
+      const m = t.money
+      line += `<br>Money in: ฿${m.revenue.toLocaleString()} · after costs: ฿${m.margin.toLocaleString()}${m.estimated ? ' (est.)' : ''}`
+    }
+    if (missing.length) line += `<br><strong>Before 8 PM:</strong> ${missing.map((c) => escapeHtml(c.detail && c.key === 'venues' ? c.detail : c.label)).join(' · ')}`
+    else if (t) line += '<br>8 PM checklist: all done ✓'
+    line += `<br><a href="${process.env.NEXT_PUBLIC_APP_URL ?? ''}/dashboard/tonight/${n.id}">Open tonight’s page →</a></p>`
     lines.push(line)
   }
   if (!lines.length) return NextResponse.json({ sent: 0 })
   const subject = kind === '7pm'
     ? `7 PM go / no-go: tonight's Club Crawl (${formatEventDateLong(today)})`
-    : `8 PM reminder: decide Van 2 for tonight`
+    : `8 PM: tonight still needs you`
   const intro = kind === '7pm'
-    ? '<p>Tonight’s numbers. Confirm the night is on, and decide Van 2 if it has guests (run it, or send the guests the refund / new-date options).</p>'
-    : '<p>Van 2 still has guests and hasn’t been decided. Run it, or send its guests the refund / new-date options.</p>'
+    ? '<p>Tonight’s numbers. Confirm the night is on, decide Van 2 if it has guests, and finish the checklist by 8 PM. Money marked est. is an estimate from past payouts.</p>'
+    : '<p>Something is still open for tonight: decide Van 2 (run it, or send its guests the refund / new-date options) and / or finish the checklist.</p>'
   const { error: mailErr } = await sendEmail({ from: `BCC Bookings <${process.env.RESEND_FROM}>`, to: process.env.ADMIN_NOTIFY_EMAIL!, subject, html: intro + lines.join('') })
   if (mailErr) {
     console.error('van reminder email failed', mailErr)

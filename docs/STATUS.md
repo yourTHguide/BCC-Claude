@@ -15,17 +15,17 @@ page and an older doc disagree, this page wins; update it when something changes
 
 | Job | When (Bangkok) | What | Source file |
 |---|---|---|---|
-| `van-reminder-7pm` | 7:00 PM daily | Owner email: tonight's van numbers | `supabase/production/cron_van_reminders.sql` |
-| `van-reminder-8pm` | 8:00 PM daily | Owner email, only if Van 2 is still open with guests | same |
+| `van-reminder-7pm` | 7:00 PM daily | Owner email: vans + suggestion, money (est.), 8 PM checklist (checklist part from branch `bcc/ops-phase3`) | `supabase/production/cron_van_reminders.sql` |
+| `van-reminder-8pm` | 8:00 PM daily | Owner email, only if Van 2 is undecided or the checklist isn't done (checklist part from `bcc/ops-phase3`) | same |
 | `booking-options-timers` | hourly (:17) | Van-short options: 24 h reminder, 48 h credit | same |
 | `review-requests` | 2:00 PM daily | Review emails for last night's checked-in website guests | same |
 | `night-joins-recheck` | every 15 min | Re-checks /night entries against Bókun | same |
 | `smc-email-retry` | every 5 min | Single Meet Club email retries | `cron_email_retry.sql` |
+| `bokun-sync` | every 10 min | Bókun live import: new / changed / cancelled OTA bookings, night auto-open at 4+, Van 2 opens over 10 | `cron_bokun_sync.sql` |
 
 Not scheduled:
 
 - **9 AM Mission Control digest** (`mission-control-digest`): dropped 8 Dec 2026 on the owner's go-ahead (`cron_drop_daily_digest.sql`). To-dos stay on Mission Control; one 7 PM email is planned (Phase 3).
-- **Bókun sync** (`cron_bokun_sync.sql`): not applied. Runs only when started by hand from the dashboard (36 runs so far, last 8 Dec 2026). Automatic import every 10 minutes is approved and planned for ops Phase 2.
 
 ## Production SQL files
 
@@ -35,12 +35,20 @@ Not scheduled:
 | `bcc_phase2_capacity_12.sql` | Applied 17 Nov 2026, superseded 4 Dec 2026 (10/20 seats). Historical, do not re-run. |
 | `cron_van_reminders.sql` | Applied (five jobs above; the digest job was dropped). |
 | `cron_email_retry.sql` | Applied. |
-| `cron_bokun_sync.sql` | **Not applied.** |
+| `cron_bokun_sync.sql` | Applied 8 Dec 2026 (live mode, `BOKUN_SYNC_MODE=live` on Vercel Production). |
 | `cron_drop_daily_digest.sql` | Applied 8 Dec 2026. |
 
-## Bókun live import and Van 2 (branch `bcc/ops-phase2`, not live yet)
+## Bókun live import and Van 2 (live since 8 Dec 2026)
 
-Table `ops_activity` (migration `20261213000001_ops_activity.sql`) applied to production 8 Dec 2026: empty, service-role only. Still to do: merge, `BOKUN_SYNC_MODE=live` on Vercel Production, then the 10-minute schedule (`cron_bokun_sync.sql`). Rules: `docs/BOKUN_SYNC_PLAN.md` → Live mode. 7 PM email and van panel now show the suggestion (Van 2 needs 4; 11–12 with Van 2 short → one bigger van, 12 seats).
+Merged (PR #37, then the time-budget and NYE fixes on main). Runs every 10 minutes; each run stops by 45 s and the rest continues on the next run. Everything it does is written to `ops_activity` and shown on Mission Control ("What the system did"). Rules: `docs/BOKUN_SYNC_PLAN.md` → Live mode. Special nights (Halloween, NYE) take OTA guests on their date.
+
+## Tonight page (branch `bcc/ops-phase3`, not live yet)
+
+`/dashboard/tonight/<night>` — opened from the Tonight card on Mission Control:
+- 7 PM decision: guests, money in (website paid + OTA estimated from past payouts per platform, marked est.), usual night cost, margin, parties / solos / no-show rates, the van suggestion and the van panel.
+- 8 PM checklist: host, Van 2 host (when Van 2 runs), meet-up, guest WhatsApp group, every venue told. Red to-do on Mission Control after 6 PM until done.
+- Venues: message written for each route stop; one tap opens WhatsApp or LINE (per venue, remembered) with it ready, then Mark as told.
+- Needs migration `20261214000001_tonight_venues.sql` (two new tables, `venue_channels` and `venue_notices`) — **not applied**; apply before merging.
 
 ## Host report
 

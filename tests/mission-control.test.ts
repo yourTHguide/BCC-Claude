@@ -43,7 +43,7 @@ test('to do: tonight short (after 6 PM), host expense, report in, guest choice â
   const ids = d.todo.map((t) => t.id)
   for (const id of ['go-t1', 'inc-p1', 'opt-t1', 'exp-p1', 'fee-p1-jj']) assert.ok(ids.includes(id), `${id} in ${ids}`)
   assert.deepEqual(d.todo.slice(0, 2).map((t) => t.level), ['red', 'red'], 'urgent first')
-  assert.equal(d.todo.find((t) => t.id === 'go-t1')!.href, `/dashboard?night=t1&date=${today}`)
+  assert.equal(d.todo.find((t) => t.id === 'go-t1')!.href, '/dashboard/tonight/t1')
 
   // Done: expense approved, fee set, option resolved, tonight has 5.
   db.tables.host_expenses[0].status = 'approved'

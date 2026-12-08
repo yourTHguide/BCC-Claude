@@ -7,6 +7,7 @@ import { loadVanNight } from '@/lib/vanData'
 import { loadInviteViews } from '@/lib/hostInviteData'
 import { loadPlan } from '@/lib/bokun/sync'
 import { hostPay } from '@/lib/hostPayout'
+import { nightChecklist } from '@/lib/tonight'
 
 // BCC Mission Control (Nov 2026): the owner's home page. One read of
 // everything that needs attention. To-do items are worked out from the live
@@ -22,6 +23,7 @@ const dateLabel = (d: string) => {
 }
 const baht = (n: number) => `฿${Math.round(n).toLocaleString()}`
 const nightHref = (id: string, date?: string) => `/dashboard?night=${id}${date ? `&date=${date}` : ''}`
+const tonightHref = (id: string) => `/dashboard/tonight/${id}`
 
 function weekStart(d: string) {
   const dow = (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7
@@ -43,7 +45,7 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   const from = monthStart(today, -1)
   const to = addDaysISO(today, 200)
   const { data: nightsRaw, error } = await db.from('event_dates')
-    .select('id, event_date, night_slug, night_name, is_open, capacity, van_count, van2_state, operation_verdict, host_assigned, host_assigned_2, host_fee_final, host_payment_status, meet_up_location, whatsapp_group_link')
+    .select('id, event_date, night_slug, night_name, is_open, capacity, van_count, van2_state, operation_verdict, host_assigned, host_assigned_2, host_fee_final, host_payment_status, meet_up_location, whatsapp_group_link, venue_route')
     .eq('product_id', pid).gte('event_date', from).lte('event_date', to)
   if (error) throw error
   const nights = ((nightsRaw ?? []) as any[]).filter((n) => !isCancelledEvent(n))
@@ -56,10 +58,12 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   for (const n of nights.filter((x) => x.event_date === today)) {
     const v = await loadVanNight(db, n.id)
     const r = opsById.get(n.id)
+    const checks = await nightChecklist(db, n, v?.status ?? null).catch(() => [])
     tonight.push({
       eventId: n.id, nightName: n.night_name, isOpen: n.is_open, verdict: n.operation_verdict,
       guests: r?.guestsBooked ?? v?.taken ?? 0, checkedIn: r?.guestsCheckedIn ?? 0, host: [n.host_assigned, n.host_assigned_2].filter(Boolean).join(' & ') || null,
       meetUp: n.meet_up_location, whatsapp: n.whatsapp_group_link, vans: v?.status ?? null,
+      advice: v?.advice?.text ?? null, checklist: checks, checklistLeft: checks.filter((c) => !c.ok).length,
     })
   }
 
@@ -68,8 +72,10 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   for (const t of tonight) {
     if (!t.guests) continue
     const short = t.vans ? !t.vans.van1.ok : t.guests < 5
-    if (afterSix && short) todo.push({ id: `go-${t.eventId}`, level: 'red', title: `Tonight: decide if ${t.nightName} runs`, detail: `${t.guests} guest(s) — needs 5`, href: nightHref(t.eventId, today), action: 'Decide' })
-    if (afterSix && t.vans?.van2 && t.vans.van2.guests > 0 && t.vans.van2.state === 'open') todo.push({ id: `van2-${t.eventId}`, level: 'red', title: `Tonight: decide Van 2`, detail: `${t.vans.van2.guests}/10 — needs ${t.vans.van2.min}`, href: nightHref(t.eventId, today), action: 'Decide' })
+    if (afterSix && short) todo.push({ id: `go-${t.eventId}`, level: 'red', title: `Tonight: decide if ${t.nightName} runs`, detail: `${t.guests} guest(s) — needs 5`, href: tonightHref(t.eventId), action: 'Decide' })
+    if (afterSix && t.vans?.van2 && t.vans.van2.guests > 0 && t.vans.van2.state === 'open') todo.push({ id: `van2-${t.eventId}`, level: 'red', title: `Tonight: decide Van 2`, detail: `${t.vans.van2.guests}/10 — needs ${t.vans.van2.min}`, href: tonightHref(t.eventId), action: 'Decide' })
+    // 8 PM deadline: host, meet-up, guest group, venues told.
+    if (afterSix && t.isOpen && t.checklistLeft) todo.push({ id: `check-${t.eventId}`, level: 'red', title: `Tonight: ${t.checklistLeft} thing${t.checklistLeft === 1 ? '' : 's'} left before 8 PM`, detail: t.checklist.filter((c) => !c.ok).map((c) => c.label).join(' · '), href: tonightHref(t.eventId), action: 'Finish' })
   }
   const { data: reports } = await db.from('host_reports').select('event_id, host_name, status, incidents').eq('status', 'submitted')
   const nightById = new Map(nights.map((n) => [n.id, n]))
@@ -236,10 +242,17 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
     reviews = { sent: ((rr ?? []) as any[]).filter((r) => r.status === 'sent').length, feedback: ((rr ?? []) as any[]).filter((r) => r.feedback_at).length }
   } catch { /* table not on this database yet */ }
 
+  // What the system did by itself in the last 24 hours (Bókun import, Van 2, alerts).
+  let activity: { at: string; kind: string; summary: string; eventId: string | null }[] = []
+  try {
+    const { data: act } = await db.from('ops_activity').select('at, kind, summary, event_id').gte('at', new Date(now.getTime() - 86400_000).toISOString()).order('at', { ascending: false }).limit(30)
+    activity = ((act ?? []) as any[]).map((a) => ({ at: a.at, kind: a.kind, summary: a.summary, eventId: a.event_id }))
+  } catch { /* table not on this database yet */ }
+
   const order: Level[] = ['red', 'orange', 'yellow', 'blue']
   todo.sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level))
   return {
-    today, now: now.toISOString(), tonight, todo, next7,
+    today, now: now.toISOString(), tonight, todo, next7, activity,
     numbers: {
       week: { guests: sum(thisWeek, (r) => r.guestsBooked), revenue: sum(thisWeek, (r) => r.revenueTotal), lastGuests: sum(lastWeek, (r) => r.guestsBooked), lastRevenue: sum(lastWeek, (r) => r.revenueTotal) },
       month: { revenue: sum(thisMonth, (r) => r.revenueTotal), lastRevenue: sum(lastMonthSoFar, (r) => r.revenueTotal) },

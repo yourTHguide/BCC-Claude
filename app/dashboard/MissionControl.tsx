@@ -120,7 +120,7 @@ export default function MissionControl({ name }: { name?: string | null }) {
           ) : (
             <div className="space-y-3">
               {d.tonight.map((t: any) => (
-                <Link key={t.eventId} href={`/dashboard?night=${t.eventId}&date=${d.today}`} className={`${card} block p-5 transition hover:bg-white/[0.05]`}>
+                <Link key={t.eventId} href={`/dashboard/tonight/${t.eventId}`} className={`${card} block p-5 transition hover:bg-white/[0.05]`}>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="text-lg font-semibold">{t.nightName}</span>
                     <span className={`text-xs ${t.verdict === 'Operation Confirmed' ? 'text-emerald-300' : 'text-white/50'}`}>{t.verdict === 'Operation Confirmed' ? '✓ Confirmed' : t.verdict}</span>
@@ -135,17 +135,36 @@ export default function MissionControl({ name }: { name?: string | null }) {
                       {t.vans.van2 && <div>🚐 Van 2 · {t.vans.van2.guests}/10 <span className={t.vans.van2.state === 'running' ? 'text-emerald-300/90' : t.vans.van2.state === 'closed' ? 'text-white/40' : 'text-amber-300'}>{t.vans.van2.state === 'running' ? '✓ running' : t.vans.van2.state === 'closed' ? 'closed' : `needs ${t.vans.van2.min}`}</span></div>}
                     </div>
                   )}
+                  {t.advice && <div className="mt-3 text-xs text-white/60">Suggested: {t.advice}</div>}
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
-                    <Check ok={!!t.host} label={t.host ? `Host ${t.host}` : 'No host'} />
-                    <Check ok={!!t.meetUp} label="Meet-up" />
-                    <Check ok={!!t.whatsapp} label="WhatsApp" />
+                    {(t.checklist?.length ? t.checklist : [
+                      { key: 'host', ok: !!t.host, label: t.host ? `Host ${t.host}` : 'No host' },
+                      { key: 'meetup', ok: !!t.meetUp, label: 'Meet-up' },
+                      { key: 'whatsapp', ok: !!t.whatsapp, label: 'WhatsApp' },
+                    ]).map((c: any) => <Check key={c.key} ok={c.ok} label={c.key === 'host' && t.host ? `Host ${t.host}` : c.label} />)}
                   </div>
+                  <div className="mt-3 text-xs font-medium text-accent-primary">Open tonight’s page →</div>
                 </Link>
               ))}
             </div>
           )}
         </section>
       </div>
+
+      {/* What the system did */}
+      {d.activity?.length > 0 && (
+        <section className="mt-8">
+          <h2 className={section}>What the system did · last 24 h</h2>
+          <ul className={`${card} divide-y divide-white/[0.06] overflow-hidden text-sm`}>
+            {d.activity.map((a: any, i: number) => (
+              <li key={i} className="flex gap-3 px-4 py-2.5">
+                <span className="w-12 shrink-0 text-xs text-white/40">{new Date(a.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}</span>
+                <span className={`min-w-0 break-words ${['needs_owner', 'over_capacity'].includes(a.kind) ? 'text-amber-200' : 'text-white/80'}`}>{a.summary}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Numbers */}
       <section className="mt-8">
