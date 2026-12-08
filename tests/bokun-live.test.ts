@@ -182,3 +182,12 @@ test('live: a run that runs out of time stops cleanly and the next run carries o
   const next = await run()
   assert.deepEqual([next.unfinished, db.tables.ota_bookings.length], [false, 2])
 })
+
+test('a special night (NYE) on the date wins: OTA guests go there, no second night is created', async () => {
+  const NYE = '2027-12-31'
+  db.insertRow('event_dates', { id: 'n-nye', product_id: 'p-bcc', event_date: NYE, night_slug: 'nye-crawl', night_name: 'NYE CRAWL', is_open: true, capacity: 10, van_count: 1 })
+  bokun = [bk(9, NYE, 3)]
+  await run()
+  assert.deepEqual([ota('TA9').event_date, ota('TA9').night_slug], [NYE, 'nye-crawl'])
+  assert.equal(db.tables.event_dates.filter((e) => e.event_date === NYE).length, 1)
+})
