@@ -167,3 +167,36 @@ export async function openNight(db: SupabaseClient, eventId: string, now = new D
   if (ue) throw new ImportError(500, 'Could not open the night. Try again.')
   return { name: night.night_name, alreadyOpen: false }
 }
+
+// Live sync (owner, 8 Dec 2026): Bókun changed the date of a booking the team
+// did NOT move, so it follows Bókun onto that date's night (created OFF if
+// missing). It is the guest's booked date now, so it isn't a reschedule.
+export async function followBokunDate(db: SupabaseClient, otaId: string, date: string) {
+  const { data: o, error } = await db.from('ota_bookings').select('id, event_date, night_slug, booking_ref, booking_status').eq('id', String(otaId)).maybeSingle()
+  if (error) throw new ImportError(503, 'Could not read the booking. Try again.')
+  if (!o) throw new ImportError(404, 'Booking not found.')
+  const row = o as any
+  if (row.booking_status) throw new ImportError(409, `This booking is marked "${row.booking_status}"; left where it is.`)
+  const product = await bccProduct(db)
+  const { night, created } = await nightFor(db, product.id, date)
+  if (isCancelledEvent(night)) throw new ImportError(409, 'That night is cancelled.')
+  if (night.event_date === row.event_date && night.night_slug === row.night_slug) return { ref: row.booking_ref, from: row.event_date, to: date, unchanged: true, created }
+  const { error: ue } = await db.from('ota_bookings').update({ event_date: night.event_date, night_slug: night.night_slug, booking_status: null, booked_for_date: null }).eq('id', row.id).is('booking_status', null)
+  if (ue) throw new ImportError(500, 'Could not move the booking. Try again.')
+  return { ref: row.booking_ref as string, from: row.event_date as string, to: night.event_date as string, night: { id: night.id as string, name: night.night_name as string }, created }
+}
+
+// Live sync: cancelled in Bókun before the night → the seats are freed and the
+// record is kept (marked refunded: the platform refunds the guest). Never
+// used on the night itself: same-day cancellations are the owner's call.
+export async function markCancelledFromBokun(db: SupabaseClient, otaId: string, code: string, now = new Date()) {
+  const { data: o, error } = await db.from('ota_bookings').select('id, booking_ref, booking_status, notes, quantity, event_date').eq('id', String(otaId)).maybeSingle()
+  if (error) throw new ImportError(503, 'Could not read the booking. Try again.')
+  if (!o) throw new ImportError(404, 'Booking not found.')
+  const row = o as any
+  if (row.booking_status) return { ref: row.booking_ref as string, unchanged: true }
+  const note = `Cancelled in Bókun (${code}); marked refunded by the sync ${now.toISOString().slice(0, 10)}.`
+  const { error: ue } = await db.from('ota_bookings').update({ booking_status: 'refunded', notes: row.notes ? `${row.notes}\n${note}` : note }).eq('id', row.id).is('booking_status', null)
+  if (ue) throw new ImportError(500, 'Could not update the booking. Try again.')
+  return { ref: row.booking_ref as string, guests: row.quantity as number, date: row.event_date as string }
+}

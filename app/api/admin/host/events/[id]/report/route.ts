@@ -5,7 +5,7 @@ import { loadDoorGuests } from '@/lib/doorList'
 import { bangkokToday, formatEventDateLong } from '@/lib/dates'
 import { sendEmail } from '@/lib/sendEmail'
 import { needsReport } from '@/lib/hostPayout'
-import { INCIDENT_TYPES, blankReport, canWorkNight, cleanReport, escapeHtml, routeVenues, submitProblems, type ReportBody } from '@/lib/hostReports'
+import { INCIDENT_TYPES, blankReport, canWorkNight, cleanReport, cleanVenueCounts, escapeHtml, missingVenueCounts, routeStops, routeVenues, submitProblems, type ReportBody } from '@/lib/hostReports'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,6 +13,9 @@ export const dynamic = 'force-dynamic'
 //   GET  → the saved report, or a blank one pre-filled with the guest list and route
 //   PUT  → save a draft (allowed from the night itself onwards, until submitted)
 //   POST → submit (locks it for the host; emails the owner if there are incidents)
+// Guests per venue (venueCounts: { venue1: 8, … }) are saved to venue_counts,
+// the same rows the live count on the Brief tab writes. Every route stop needs
+// a count before the report can be submitted (0 is allowed).
 
 async function context(id: string, admin: any) {
   const db = getServiceSupabase()
@@ -21,13 +24,16 @@ async function context(id: string, admin: any) {
   if (!event) return { res: NextResponse.json({ error: 'Event not found' }, { status: 404 }) }
   const ev = event as any
   if (!canWorkNight(admin, ev.host_assigned, ev.host_assigned_2)) return { res: NextResponse.json({ error: 'Not your assigned event' }, { status: 403 }) }
-  const [{ guests, error: gErr }, { data: report, error: rErr }] = await Promise.all([
+  const [{ guests, error: gErr }, { data: report, error: rErr }, { data: vc, error: cErr }] = await Promise.all([
     loadDoorGuests(db, ev.event_date, ev.night_slug),
     // Each host has their own report for the night.
     db.from('host_reports').select('*').eq('event_id', ev.id).eq('host_user_id', admin.userId).maybeSingle(),
+    db.from('venue_counts').select('venue_key, guests').eq('event_id', ev.id).eq('host_user_id', admin.userId),
   ])
-  if (gErr || rErr) return { res: NextResponse.json({ error: 'Failed to load the report' }, { status: 500 }) }
-  return { db, ev, guests, report: report as any, venues: routeVenues(ev.venue_route) }
+  if (gErr || rErr || cErr) return { res: NextResponse.json({ error: 'Failed to load the report' }, { status: 500 }) }
+  const counts: Record<string, number> = {}
+  for (const r of (vc ?? []) as any[]) counts[r.venue_key] = r.guests
+  return { db, ev, guests, report: report as any, venues: routeVenues(ev.venue_route), stops: routeStops(ev.venue_route), counts }
 }
 
 const allVenues = (route: string[], report: any) => Array.from(new Set([...route, ...((report?.venues ?? []) as any[]).map((v) => String(v.venue))]))
@@ -44,6 +50,8 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     hostName: c.report?.host_name ?? null,
     canEdit: c.ev.event_date <= bangkokToday() && c.report?.status !== 'submitted',
     report: body,
+    stops: c.stops,
+    venueCounts: c.counts,
   })
 }
 
@@ -56,11 +64,26 @@ async function save(req: NextRequest, params: { id: string }, submit: boolean) {
   if (c.report?.status === 'submitted') return NextResponse.json({ error: 'This report was already submitted.' }, { status: 409 })
   const input = await req.json().catch(() => ({}))
   const body = cleanReport(input, c.guests, allVenues(c.venues, c.report))
+  const sent = cleanVenueCounts(input.venueCounts, c.stops)
+  const counted = { ...c.counts, ...sent }
   if (submit) {
     const problems = submitProblems(body)
-    if (problems.length) return NextResponse.json({ error: problems.join(' ') }, { status: 400 })
+    const missing = missingVenueCounts(c.stops, counted)
+    if (missing.length) problems.push(`Enter the number of guests at ${missing.join(', ')}.`)
+    if (problems.length) return NextResponse.json({ error: problems.join(' '), missingVenues: missing }, { status: 400 })
   }
   const now = new Date().toISOString()
+  const changed = c.stops.filter((s) => sent[s.key] != null && sent[s.key] !== c.counts[s.key])
+  if (changed.length) {
+    const { error: vErr } = await c.db.from('venue_counts').upsert(changed.map((s) => ({
+      event_id: c.ev.id, host_user_id: auth.admin.userId, host_name: auth.admin.displayName ?? auth.admin.email ?? 'Host',
+      venue_key: s.key, venue: s.venue, guests: sent[s.key], updated_at: now,
+    })), { onConflict: 'event_id,host_user_id,venue_key' })
+    if (vErr) {
+      console.error('venue count save error:', vErr)
+      return NextResponse.json({ error: 'Could not save the guest counts. Try again.' }, { status: 500 })
+    }
+  }
   const row = {
     event_id: c.ev.id, host_user_id: auth.admin.userId, host_name: auth.admin.displayName ?? auth.admin.email ?? 'Host',
     vibe: body.vibe, guests: body.guests, venues: body.venues, incidents: body.incidents, updated_at: now,

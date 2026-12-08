@@ -6,6 +6,9 @@ import { GUEST_TAGS, INCIDENT_TYPES } from '@/lib/hostReports'
 // The host's after-event report. Saves as a draft while typing; Submit locks
 // it. Guest tags are short service notes the host can ask about on the night
 // (e.g. still travelling and where next); they are internal, not for marketing.
+// Guests per venue are required for every route stop (0 allowed). They share
+// one store with the live count on the Brief tab, so a count made there shows
+// up here already filled in.
 
 const box = { width: '100%', borderRadius: '8px', padding: '10px 12px', boxSizing: 'border-box' as const, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)', color: '#fff', fontSize: '14px', fontFamily: 'Inter, sans-serif' }
 const card = { background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '14px', marginBottom: '12px' }
@@ -18,17 +21,14 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const timer = useRef<any>(null)
-  // Guests counted at each venue on the night (from the night page), by venue name.
-  const [vc, setVc] = useState<Record<string, number>>({})
-  useEffect(() => {
-    fetch(`/api/admin/host/events/${eventId}/venues`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => setVc(j?.byVenue ?? {})).catch(() => {})
-  }, [eventId])
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/admin/host/events/${eventId}/report`, { cache: 'no-store' }).catch(() => null)
     const json = res ? await res.json().catch(() => ({})) : { error: 'Connection problem' }
     if (!res?.ok) return setError(json.error || 'Could not load the report.')
-    setData(json); setR(json.report)
+    const counts: Record<string, string> = {}
+    for (const [k, v] of Object.entries(json.venueCounts ?? {})) counts[k] = String(v)
+    setData(json); setR({ ...json.report, venueCounts: counts })
   }, [eventId])
   useEffect(() => { load() }, [load])
 
@@ -61,6 +61,11 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
   if (!r) return <p style={{ color: 'rgba(255,255,255,0.5)' }}>Loading…</p>
   const ro = !data.canEdit
   const setGuest = (i: number, patch: any) => update({ ...r, guests: r.guests.map((g: any, n: number) => (n === i ? { ...g, ...patch } : g)) })
+  const stops: { key: string; venue: string }[] = data.stops ?? []
+  const stopFor = (venue: string) => stops.find((s) => s.venue === venue)
+  const validCount = (v: any) => v !== '' && v != null && /^\d{1,3}$/.test(String(v)) && Number(v) <= 200
+  const missing = stops.filter((s) => !validCount(r.venueCounts?.[s.key])).map((s) => s.venue)
+  const blocker = r.vibe.trim().length < 3 ? 'Write the overall vibe to submit' : missing.length ? `Enter guests at ${missing.length === 1 ? missing[0] : `${missing.length} venues`} to submit` : ''
 
   return (
     <div>
@@ -112,17 +117,30 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
       </div>
 
       <div style={card}>
-        <p style={head}>Venues · optional</p>
+        <p style={head}>Venues · guests required <span style={{ color: '#FF4D6D' }} aria-hidden="true">*</span></p>
+        {stops.length > 0 && <p style={{ fontSize: '12px', color: 'rgba(255,255,255,0.5)', margin: '-4px 0 10px' }}>Enter how many guests came into each venue (0 if none). Counts from the Brief tab are filled in already. Comments are optional.</p>}
         {r.venues.length === 0 && <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.4)' }}>No route was set for this night.</p>}
-        {r.venues.map((v: any, i: number) => (
+        {r.venues.map((v: any, i: number) => {
+          const stop = stopFor(v.venue)
+          const val = stop ? (r.venueCounts?.[stop.key] ?? '') : ''
+          const bad = !!stop && !validCount(val)
+          return (
           <div key={v.venue} style={{ marginBottom: '10px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '14px', fontWeight: 600, marginBottom: '4px' }}>
-              <span>{i + 1}. {v.venue}</span>
-              <span style={{ fontWeight: 400, color: vc[v.venue] != null ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)' }}>{vc[v.venue] != null ? `👥 ${vc[v.venue]} guests` : 'not counted'}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: 600, marginBottom: '4px' }}>
+              <label htmlFor={stop ? `vc-${stop.key}` : undefined}>{i + 1}. {v.venue}</label>
+              {stop && (
+                <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 400, fontSize: '13px', color: 'rgba(255,255,255,0.6)' }}>
+                  <input id={`vc-${stop.key}`} type="number" inputMode="numeric" min={0} max={200} step={1} value={val} disabled={ro} aria-required="true" aria-invalid={bad}
+                    onChange={(e) => update({ ...r, venueCounts: { ...r.venueCounts, [stop.key]: e.target.value.replace(/\D/g, '').slice(0, 3) } })}
+                    placeholder="0" style={{ ...box, width: '72px', textAlign: 'center', fontWeight: 600, padding: '8px', borderColor: bad && !ro ? '#FF4D6D' : 'rgba(255,255,255,0.14)' }} />
+                  guests
+                </span>
+              )}
             </div>
             <textarea rows={2} value={v.comment} disabled={ro} onChange={(e) => update({ ...r, venues: r.venues.map((x: any, n: number) => (n === i ? { ...x, comment: e.target.value } : x)) })} placeholder="How was the vibe here? Crowd, music, door, service…" maxLength={1000} style={box} />
           </div>
-        ))}
+          )
+        })}
       </div>
 
       <div style={card}>
@@ -147,12 +165,12 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
       {error && <p role="alert" style={{ color: '#FCA5A5', fontSize: '13px' }}>{error}</p>}
       {!ro && (
         <p style={{ fontSize: '12px', color: 'rgba(255,255,255,0.55)', margin: '0 0 8px' }}>
-          <span style={{ color: '#FF4D6D' }}>*</span> Required: overall vibe. Everything else is optional.
+          <span style={{ color: '#FF4D6D' }}>*</span> Required: overall vibe{stops.length ? ' and guests at each venue' : ''}. Everything else is optional.
         </p>
       )}
       {!ro && (
-        <button onClick={submit} disabled={busy || r.vibe.trim().length < 3} style={{ width: '100%', height: '48px', borderRadius: '10px', border: 'none', background: 'linear-gradient(135deg,#EA003A,#820065)', color: '#fff', fontWeight: 600, fontSize: '15px', cursor: busy || r.vibe.trim().length < 3 ? 'default' : 'pointer', opacity: busy || r.vibe.trim().length < 3 ? 0.5 : 1 }}>
-          {busy ? 'Submitting…' : r.vibe.trim().length < 3 ? 'Write the overall vibe to submit' : 'Submit report'}
+        <button onClick={submit} disabled={busy || !!blocker} style={{ width: '100%', height: '48px', borderRadius: '10px', border: 'none', background: 'linear-gradient(135deg,#EA003A,#820065)', color: '#fff', fontWeight: 600, fontSize: '15px', cursor: busy || blocker ? 'default' : 'pointer', opacity: busy || blocker ? 0.5 : 1 }}>
+          {busy ? 'Submitting…' : blocker || 'Submit report'}
         </button>
       )}
     </div>

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { splitVans, vanStatus, type Party } from '@/lib/vans'
+import { splitVans, van1SeatsFor, vanAdvice, vanStatus, type Party } from '@/lib/vans'
 
 // Loads a night's parties (website + OTA) and works out the vans.
 export async function loadVanNight(db: SupabaseClient, eventId: string) {
@@ -21,13 +21,16 @@ export async function loadVanNight(db: SupabaseClient, eventId: string) {
       .map((o) => { names.set(`ota_bookings:${o.id}`, { name: o.guest_name || 'Guest', source: o.source }); return { id: o.id, table: 'ota_bookings' as const, quantity: o.quantity ?? 0, createdAt: o.created_at ?? '' } }),
   ]
   const vanCount = e.van_count ?? 1   // every night runs vans; no setting yet = 1 van
-  const split = splitVans(parties, vanCount)
+  const van1Seats = van1SeatsFor(vanCount, e.capacity)
+  const split = splitVans(parties, vanCount, van1Seats)
   const taken = parties.reduce((s, p) => s + p.quantity, 0)
+  const status = vanStatus(split, vanCount, e.van2_state, van1Seats)
   const label = (p: Party) => ({ ...p, ...(names.get(`${p.table}:${p.id}`) ?? { name: 'Guest', source: '' }) })
   return {
     event: e,
     taken,
     split: { van1: split.van1.map(label), van2: split.van2.map(label), over: split.over.map(label) },
-    status: vanStatus(split, vanCount, e.van2_state),
+    status,
+    advice: vanAdvice(status),
   }
 }

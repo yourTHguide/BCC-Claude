@@ -87,7 +87,7 @@ export default function VanPanel({ eventId }: { eventId: string }) {
       {s && (
         <div style={{ marginTop: '10px', fontSize: '13px', display: 'grid', gap: '8px' }}>
           <div>
-            <b>🚐 Van 1: {s.van1.guests}/10</b>{' '}
+            <b>🚐 Van 1: {s.van1.guests}/{s.van1.seats ?? 10}</b>{s.van1.seats === 12 ? ' (bigger van)' : ''}{' '}
             <span style={{ color: s.van1.ok ? '#6EE7B7' : '#FCD34D' }}>{s.van1.ok ? '✓ runs' : `needs ${s.van1.min} to run`}</span>
             <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.55)' }}>{list(d.split.van1)}</div>
           </div>
@@ -114,6 +114,16 @@ export default function VanPanel({ eventId }: { eventId: string }) {
             </div>
           )}
           {d.split.over.length > 0 && <div style={{ color: '#FCA5A5' }}>⚠ Over capacity: {list(d.split.over)} — check OTA limits in Bókun.</div>}
+          {d.advice && d.advice.kind !== 'none' && (
+            <div style={{ fontSize: '12px', padding: '8px 10px', borderRadius: '8px', background: d.advice.kind === 'run_one' || d.advice.kind === 'run_two' ? 'rgba(52,211,153,0.10)' : 'rgba(252,211,77,0.10)', color: d.advice.kind === 'run_one' || d.advice.kind === 'run_two' ? '#6EE7B7' : '#FDE68A' }}>
+              <b>7 PM suggestion:</b> {d.advice.text}
+              {d.advice.kind === 'bigger_van' && (
+                <div style={{ marginTop: '6px' }}>
+                  <button disabled={busy} style={pill(false)} onClick={() => post({ action: 'bigger_van' }, 'Run one bigger van (12 seats)? Van 2 closes and sales stop at 12. Book the bigger van with the driver.')}>Run with one bigger van</button>
+                </div>
+              )}
+            </div>
+          )}
           {s.needsDecision && <div style={{ fontSize: '12px', color: '#FCD34D' }}>Decision needed by 7 PM{s.van2 && s.van2.guests > 0 && s.van2.state === 'open' ? ' (final van 2 reminder at 8 PM)' : ''}.</div>}
         </div>
       )}

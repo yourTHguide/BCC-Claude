@@ -4,10 +4,10 @@ Owner decisions: 10 guests + 1 host per van; van 1 runs at 5, van 2 at 4; everyo
 
 ## Part 1–2 (built 27 Nov 2026)
 - Migration `20261130000001_vans.sql`: `event_dates.van_count` (null / 1 / 2), `event_dates.van2_state` (open / running / closed), `van_reminders` (one per night per kind). Additive; rollback in `supabase/rollback/`. Applied to staging.
-- `capacity` stays the single seat gate (calendar, checkout, waitlist, Bókun): no vans = 12, 1 van = 10, 2 vans = 20; closing van 2 keeps sold seats and stops sales.
+- `capacity` stays the single seat gate (calendar, checkout, waitlist, Bókun): 1 van = 10, 2 vans = 20 (the old "no vans = 12" option was removed on 4 Dec 2026; every night has at least 1 van); closing van 2 keeps sold seats and stops sales.
 - `lib/vans.ts`: split by booking order without splitting groups, status vs minimums, capacity, guest message. `/api/events` returns `seatsMessage`; `/book` shows it.
 - Owner night panel → **Vans**: No vans / 1 van / 2 vans, who is in each van, Run van 2 / Close van 2 / Reopen sales. Club Crawl nights only.
-- `/api/cron/van-reminders?kind=7pm|8pm` (Bearer `OPS_CRON_SECRET`); schedule in `supabase/production/cron_van_reminders.sql` (12:00 / 13:00 UTC), not applied.
+- `/api/cron/van-reminders?kind=7pm|8pm` (Bearer `OPS_CRON_SECRET`); schedule in `supabase/production/cron_van_reminders.sql` (12:00 / 13:00 UTC). Applied: both jobs are active in production (checked 8 Dec 2026).
 
 ## Part 3a (built 27 Nov 2026)
 Owner decisions: emails for a night under 5 and for van 2 under 4 (same layout, different reason); buttons open the guest's own booking page (secure link, no login); choose a full refund, a move (pick a night and/or write a preference) or credit; the owner approves each. No reply: reminder at 24 h, credit at 48 h. Credit valid 12 months, refundable on request until used (keeps the "refund or move" promise and consumer rules).

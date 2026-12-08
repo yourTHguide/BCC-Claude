@@ -20,7 +20,7 @@ export class FakeDb {
     products: [], event_dates: [], bookings: [], ota_bookings: [],
     bnt_waitlist: [], bnt_waitlist_announcements: [], bnt_waitlist_deliveries: [],
     bnt_experience_inquiries: [], bnt_contact_messages: [],
-    bokun_bookings: [], bokun_sync_runs: [], bokun_sync_log: [], host_invites: [], admin_users: [], booking_attendees: [], product_content: [],
+    bokun_bookings: [], bokun_sync_runs: [], bokun_sync_log: [], ops_activity: [], host_invites: [], admin_users: [], booking_attendees: [], product_content: [],
     host_reports: [], host_expenses: [], expenses: [], van_reminders: [], guests: [], guest_activity: [], booking_options: [], guest_credits: [], guest_login_codes: [], guest_sessions: [], review_requests: [], booking_change_requests: [], night_joins: [], academy_sections: [], academy_lessons: [], academy_progress: [], venue_counts: [],
   }
   failRules: FailRule[] = []
@@ -205,6 +205,7 @@ export class Builder implements PromiseLike<any> {
     if (this.table === 'bookings' && row.host_invite_id && t.some((r) => r.host_invite_id === row.host_invite_id)) return 'bookings_host_invite_once'
     if (this.table === 'bookings' && row.stripe_session_id && t.some((r) => r.stripe_session_id === row.stripe_session_id)) return 'bookings_stripe_session_id_key'
     if (this.table === 'ota_bookings' && row.booking_ref && t.some((r) => r.source === row.source && r.booking_ref === row.booking_ref)) return 'ota_bookings_source_booking_ref_key'
+    if (this.table === 'ops_activity' && row.once_key && t.some((r) => r.once_key === row.once_key)) return 'ops_activity_once_key_key'
     if (this.table === 'bokun_sync_log' && t.some((r) => r.mode === row.mode && r.kind === row.kind && r.event_date === row.event_date)) return 'bokun_sync_log_once'
     if (this.table === 'bnt_waitlist') {
       if (row.consent_scope === 'event_dates' && t.some((r) => r.consent_scope === 'event_dates' && r.product_slug === row.product_slug && r.email === row.email)) return 'product_email'
