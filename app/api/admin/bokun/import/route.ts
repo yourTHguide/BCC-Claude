@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { ImportError, importBookings, moveBooking, openNight, useBokunCount } from '@/lib/bokun/importer'
+import { checkVans, syncMode } from '@/lib/bokun/live'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,9 @@ export async function POST(req: NextRequest) {
     if (body.action === 'import') {
       const r = await importBookings(db, String(body.date ?? ''), Array.isArray(body.bokunIds) ? body.bokunIds : [], new Date(), body.targetDate ? String(body.targetDate) : undefined)
       console.log(`[bokun] ${who} imported ${r.imported.length} booking(s) onto ${body.date} (${r.night.name}${r.night.created ? ', night created OFF' : ''})`)
-      return NextResponse.json(r)
+      // Live mode: over 10 guests opens Van 2 here too, not only on the next sync.
+      const vans = syncMode() === 'live' && r.imported.length ? await checkVans(db, r.night.id).catch((e) => { console.error('[bokun] van check failed', e); return [] }) : []
+      return NextResponse.json({ ...r, vans: vans.map((a) => a.summary) })
     }
     if (body.action === 'move') {
       const r = await moveBooking(db, String(body.otaId ?? ''), String(body.targetDate ?? ''))

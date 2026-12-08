@@ -8,9 +8,10 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 // Scheduled Bókun sync, called every 10 minutes by pg_cron (see
-// supabase/production/cron_bokun_sync.sql). Shadow mode: it keeps a copy of
-// Bókun's bookings and logs what it would do; it never changes nights,
-// seats or OTA bookings.
+// supabase/production/cron_bokun_sync.sql). Shadow mode (default) keeps a
+// copy of Bókun's bookings and logs what it would do. With
+// BOKUN_SYNC_MODE=live it also imports and updates OTA bookings, opens nights
+// and Van 2 (lib/bokun/live.ts).
 // Auth: "Authorization: Bearer <BOKUN_SYNC_SECRET>" (24+ characters).
 
 function authorized(req: NextRequest): boolean {

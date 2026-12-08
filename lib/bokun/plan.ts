@@ -45,10 +45,16 @@ export interface OtaRow {
   quantity: number
   booking_ref: string | null
   booking_status?: string | null
+  booked_for_date?: string | null
 }
 
 export type IssueKind = 'missing' | 'moved' | 'guests_differ' | 'cancelled_in_bokun' | 'not_in_bokun' | 'pending_in_bokun' | 'no_code' | 'other_channel' | 'no_night'
-export interface Issue { kind: IssueKind; code: string | null; text: string; bokunId?: string; otaId?: string }
+export interface Issue {
+  kind: IssueKind; code: string | null; text: string; bokunId?: string; otaId?: string
+  onDate?: string            // where the booking sits on the dashboard
+  ownerMoved?: boolean       // the team moved it (rescheduled), not Bókun
+  bookedFor?: string | null  // the night it was moved away from
+}
 
 // A Bókun booking that can be imported onto this night.
 export interface NewBooking { bokunId: string; code: string; source: string; guests: number; name: string | null; hasEmail: boolean; hasPhone: boolean }
@@ -127,11 +133,11 @@ export function buildSyncPlan(input: {
         } else {
           const n = input.nights.find((x) => x.event_date === match.event_date && x.night_slug === match.night_slug)
           onDashboard.push({ otaId: match.id, code: (who ?? '') as string, guests: match.quantity, onDate: match.event_date, nightName: n?.night_name ?? otaNightName(match.night_slug) })
-          if (match.event_date !== date) issues.push({ kind: 'moved', code: who, text: `${who}: on your ${match.event_date} night (moved)` })
+          if (match.event_date !== date) issues.push({ kind: 'moved', code: who, text: `${who}: on your ${match.event_date} night (moved)`, otaId: match.id, onDate: match.event_date, ownerMoved: match.booking_status === 'rescheduled', bookedFor: match.booked_for_date ?? null })
           if (match.quantity !== b.guests) issues.push({ kind: 'guests_differ', code: who, text: `${who}: dashboard ${match.quantity}, Bókun ${b.guests} guest(s)`, bokunId: b.bokun_booking_id, otaId: match.id })
         }
       } else if (b.status === 'CANCELLED') {
-        if (match && !match.booking_status) issues.push({ kind: 'cancelled_in_bokun', code: who, text: `${who}: cancelled in Bókun, still counted on your ${match.event_date} night` })
+        if (match && !match.booking_status) issues.push({ kind: 'cancelled_in_bokun', code: who, text: `${who}: cancelled in Bókun, still counted on your ${match.event_date} night`, otaId: match.id, onDate: match.event_date })
       } else {
         issues.push({ kind: 'pending_in_bokun', code: who, text: `${who}: ${b.status.toLowerCase()} in Bókun, not counted yet` })
       }

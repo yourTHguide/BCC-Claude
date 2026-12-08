@@ -38,6 +38,10 @@ Not scheduled:
 | `cron_bokun_sync.sql` | **Not applied.** |
 | `cron_drop_daily_digest.sql` | Applied 8 Dec 2026. |
 
+## Bókun live import and Van 2 (branch `bcc/ops-phase2`, not live yet)
+
+Built, waiting for the owner's go-ahead: migration `20261213000001_ops_activity.sql` (one new table), `BOKUN_SYNC_MODE=live` on Vercel Production, then the 10-minute schedule (`cron_bokun_sync.sql`). Rules: `docs/BOKUN_SYNC_PLAN.md` → Live mode. 7 PM email and van panel now show the suggestion (Van 2 needs 4; 11–12 with Van 2 short → one bigger van, 12 seats).
+
 ## Host report
 
 - Hosts must enter guests per venue for every route stop (0 allowed) before submitting. Same numbers as the live count on the Brief tab (`venue_counts`). From branch `bcc/ops-phase1`.

@@ -42,7 +42,7 @@ Bókun facts (from the Bókun connection, 26 Nov 2026):
 - Screen: `/dashboard/bokun` (Sync now, night-by-night comparison, "would have done" list). Endpoint for the schedule: `POST /api/cron/bokun-sync` with `Authorization: Bearer BOKUN_SYNC_SECRET`.
 - Schedule: `supabase/production/cron_bokun_sync.sql` (pg_cron every 10 minutes, already in the project, no cost). Not applied.
 - Shadow mode never writes to `ota_bookings` or `event_dates`. A Bókun error or a short read records a failed run and saves nothing partial; overlapping runs are skipped.
-- Before live: a "switched OFF by hand" marker on nights, so the sync never re-opens those.
+- Before live: a "switched OFF by hand" marker on nights, so the sync never re-opens those. Built 8 Dec 2026 as a once-only rule: the sync opens a night at most once (`ops_activity.once_key`), so a night the owner switches OFF again stays OFF. A night the owner had OFF before the sync ever opened it can still be opened once at 4 OTA guests.
 
 ### To run shadow mode on production (needs owner go-ahead)
 1. Apply the migration to production.
@@ -74,3 +74,21 @@ After the test period: automatic import + automatic opening at 4 with an email, 
 - Step 2, sync in shadow mode: built and tested; on Preview/staging.
 - Step 2b, review screen with Import / Use Bókun's number / Open for website: built 26 Nov; on Preview/staging.
 - Step 3, go live, including automatic night creation and opening.
+
+
+## Live mode (built 8 Dec 2026, owner approved)
+
+Code: `lib/bokun/live.ts`. Off until Vercel Production has `BOKUN_SYNC_MODE=live`. Tonight and future nights only; past nights are never changed.
+
+| Bókun says | The sync does |
+|---|---|
+| New confirmed booking | Imports it onto its date; creates the night OFF (1 van, 10 seats) if missing |
+| Guest count changed | Uses Bókun's number |
+| Date changed | Moves it, unless the team moved it (`rescheduled`): then the owner gets a "check this" email |
+| Cancelled before the night | Marks it `refunded` (record kept, seats freed) |
+| Cancelled on the night | Nothing: owner email (same-day = non-refundable, owner marks it) |
+| Night OFF with 4+ OTA guests | Switches it ON, once |
+| Over 10 guests | Van 2 on sale (2 vans, 20 seats), once; never if Van 2 is closed or one bigger van was chosen |
+| More guests than seats | Owner email, once per night |
+
+Every step is a row in `ops_activity`. One owner email per run, only for things to know (Van 2, night opened, over seats, same-day cancellation, date clash, errors). Rollback: remove `BOKUN_SYNC_MODE` (back to shadow).

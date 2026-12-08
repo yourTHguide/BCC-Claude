@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
     let line = `<p><strong>${escapeHtml(ev.night_name)}</strong>${ev.host_assigned ? ` · host ${escapeHtml(ev.host_assigned)}` : ''}<br>`
     line += `Van 1: ${v1.guests} guest(s) ${v1.ok ? '✓ runs' : `— needs ${v1.min} ⚠`}`
     if (s?.van2) line += `<br>Van 2: ${s.van2.guests} guest(s) ${s.van2.state === 'running' ? '✓ running' : s.van2.state === 'closed' ? '(closed)' : s.van2.ok ? '✓ enough — confirm it runs' : `— needs ${s.van2.min} ⚠`}`
+    if (kind === '7pm') line += `<br><strong>Suggested:</strong> ${escapeHtml(d.advice.text)}`
     line += `<br><a href="${process.env.NEXT_PUBLIC_APP_URL ?? ''}/dashboard">Open the calendar →</a></p>`
     lines.push(line)
   }

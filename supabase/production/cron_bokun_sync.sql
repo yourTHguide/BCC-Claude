@@ -1,11 +1,13 @@
 -- Bókun sync schedule — PRODUCTION. NOT APPLIED YET (still true 8 Dec 2026;
 -- automatic import approved by the owner, planned for ops Phase 2): only with the owner's
--- go-ahead, after migration 20261127000001_bokun_sync_shadow is applied and
--- the code is live on production.
+-- go-ahead, after migration 20261127000001_bokun_sync_shadow (applied) and
+-- 20261213000001_ops_activity are applied and the code is live on production.
+-- Live import also needs Vercel Production BOKUN_SYNC_MODE=live; without it the
+-- job runs in shadow mode (copy + log only).
 --
 -- Every 10 minutes the database calls
 -- https://www.bestnightlifethailand.com/api/cron/bokun-sync, which reads
--- Bókun and (shadow mode) only records what it would do.
+-- Bókun and, in live mode, applies the changes (lib/bokun/live.ts).
 -- Uses pg_cron + pg_net, already enabled for the SMC email retry: no new service, no cost.
 --
 -- Vault secrets (Supabase → Project Settings → Vault):
