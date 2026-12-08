@@ -51,16 +51,24 @@ async function releaseOnce(db: SupabaseClient, onceKey: string) {
   await db.from('ops_activity').delete().eq('once_key', onceKey)
 }
 
+// Vercel stops the function at 60 s. Each step stops early when its time is
+// up; whatever is left is picked up by the next run (every step is safe to
+// repeat: imports are matched by booking code, one-off steps by once_key).
+export type Deadline = number   // Date.now() value after which no new step starts
+const outOfTime = (deadline?: Deadline) => deadline != null && Date.now() > deadline
+
 const msg = (e: any) => String(e?.message ?? e).slice(0, 200)
 
 // Step 1: bring the dashboard in line with Bókun.
-export async function applyBokunChanges(db: SupabaseClient, plan: DatePlan[], now = new Date()) {
+export async function applyBokunChanges(db: SupabaseClient, plan: DatePlan[], now = new Date(), deadline?: Deadline) {
   const today = bangkokNow(now).date
   const done: Activity[] = []
   const errors: string[] = []
+  let unfinished = false
   const log = async (a: Activity) => { if (await recordActivity(db, 'bokun_sync', a)) done.push(a) }
 
   for (const p of plan.filter((x) => x.date >= today)) {
+    if (outOfTime(deadline)) { unfinished = true; break }
     if (p.newBookings.length) {
       try {
         const r = await importBookings(db, p.date, p.newBookings.map((b) => b.bokunId), now)
@@ -99,7 +107,7 @@ export async function applyBokunChanges(db: SupabaseClient, plan: DatePlan[], no
       } catch (e) { errors.push(`${i.code ?? p.date}: ${msg(e)}`) }
     }
   }
-  return { done, errors }
+  return { done, errors, unfinished }
 }
 
 // Van 2 and seat checks for one night. Also called after a manual import.
@@ -130,11 +138,14 @@ export async function checkVans(db: SupabaseClient, eventId: string, source: 'bo
 }
 
 // Step 2 (after reloading the plan): open nights and check vans.
-export async function applyNightRules(db: SupabaseClient, plan: DatePlan[], now = new Date()) {
+export async function applyNightRules(db: SupabaseClient, plan: DatePlan[], now = new Date(), deadline?: Deadline) {
   const today = bangkokNow(now).date
   const done: Activity[] = []
   const errors: string[] = []
-  for (const p of plan.filter((x) => x.date >= today && x.night)) {
+  let unfinished = false
+  // Only nights that need something: OFF with enough OTA guests, or over one van.
+  for (const p of plan.filter((x) => x.date >= today && x.night && (x.open.would || x.direct + x.otaGuestsAfter > VAN_SEATS))) {
+    if (outOfTime(deadline)) { unfinished = true; break }
     const n = p.night!
     try {
       if (p.open.would) {
@@ -148,5 +159,5 @@ export async function applyNightRules(db: SupabaseClient, plan: DatePlan[], now 
       if (p.direct + p.otaGuestsAfter > VAN_SEATS) done.push(...(await checkVans(db, n.id)))
     } catch (e) { errors.push(`${n.name} ${p.date}: ${msg(e)}`) }
   }
-  return { done, errors }
+  return { done, errors, unfinished }
 }

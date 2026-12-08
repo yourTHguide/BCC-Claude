@@ -171,3 +171,14 @@ test('owner taps "Run with one bigger van": 1 van, 12 seats, Van 2 closed; refus
   db.insertRow('bookings', { id: 'w3', event_date: FRI, night_slug: 'tgif', status: 'confirmed', quantity: 1, created_at: '2027-02-03T00:00:00Z' })
   assert.equal((await post({ action: 'bigger_van' })).status, 409)
 })
+
+test('live: a run that runs out of time stops cleanly and the next run carries on', async () => {
+  bokun = [bk(1, FRI, 2), bk(3, SAT, 2)]
+  const first = await runBokunSync(db as any, 'schedule', new Date(NOW.getTime() + 60_000), { changes: -1, nights: -1 })
+  assert.deepEqual([first.ok, first.unfinished], [true, true])
+  assert.equal(db.tables.ota_bookings?.length ?? 0, 0, 'no time: nothing started')
+  assert.match(db.tables.bokun_sync_runs.at(-1).error, /continues on the next run/)
+  assert.ok(db.tables.bokun_sync_runs.at(-1).finished_at, 'the run is still recorded as finished')
+  const next = await run()
+  assert.deepEqual([next.unfinished, db.tables.ota_bookings.length], [false, 2])
+})

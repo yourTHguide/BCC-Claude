@@ -147,7 +147,7 @@ export async function loadPlan(db: SupabaseClient, now = new Date()): Promise<Da
   })
 }
 
-export interface SyncResult { ok: boolean; runId: string | null; mode?: 'shadow' | 'live'; fetched?: number; added?: number; changed?: number; wouldCreate?: number; wouldOpen?: number; applied?: Activity[]; problems?: string[]; error?: string; skipped?: string }
+export interface SyncResult { ok: boolean; runId: string | null; mode?: 'shadow' | 'live'; unfinished?: boolean; fetched?: number; added?: number; changed?: number; wouldCreate?: number; wouldOpen?: number; applied?: Activity[]; problems?: string[]; error?: string; skipped?: string }
 
 // One email for the things the owner should see (Van 2 opened, night opened,
 // over capacity, a same-day cancellation, a date clash). Plain imports and
@@ -166,7 +166,13 @@ async function alertOwner(done: Activity[], problems: string[]) {
 }
 
 // One sync run. Shadow: copy + log only. Live: copy, then apply.
-export async function runBokunSync(db: SupabaseClient, trigger: 'schedule' | 'manual', now = new Date()): Promise<SyncResult> {
+// Time for one run (Vercel stops it at 60 s): changes stop at 30 s, night
+// checks at 45 s, leaving time to record the run and email the owner.
+const CHANGES_MS = 30_000
+const NIGHTS_MS = 45_000
+
+export async function runBokunSync(db: SupabaseClient, trigger: 'schedule' | 'manual', now = new Date(), budget = { changes: CHANGES_MS, nights: NIGHTS_MS }): Promise<SyncResult> {
+  const t0 = Date.now()
   const nowIso = now.toISOString()
   // A run still going (started in the last 5 minutes) → don't start a second one.
   const since = new Date(now.getTime() - 5 * 60_000).toISOString()
@@ -184,13 +190,15 @@ export async function runBokunSync(db: SupabaseClient, trigger: 'schedule' | 'ma
     const { added, changed } = await saveBokunRows(db, rows, nowIso)
     const plan = await loadPlan(db, now)
     if (mode === 'live') {
-      const step1 = await applyBokunChanges(db, plan, now)
-      const step2 = await applyNightRules(db, await loadPlan(db, now), now)
+      const step1 = await applyBokunChanges(db, plan, now, t0 + budget.changes)
+      const step2 = await applyNightRules(db, await loadPlan(db, now), now, t0 + budget.nights)
       const applied = [...step1.done, ...step2.done]
       const problems = [...step1.errors, ...step2.errors]
+      const unfinished = step1.unfinished || step2.unfinished
       await alertOwner(applied, problems)
-      await finish({ ok: true, fetched: rows.length, added, changed, error: problems.length ? problems.join(' | ').slice(0, 500) : null })
-      return { ok: true, runId, mode, fetched: rows.length, added, changed, applied, problems }
+      const note = [...(unfinished ? ['Out of time: the rest continues on the next run.'] : []), ...problems].join(' | ')
+      await finish({ ok: true, fetched: rows.length, added, changed, error: note ? note.slice(0, 500) : null })
+      return { ok: true, runId, mode, unfinished, fetched: rows.length, added, changed, applied, problems }
     }
     const log: Record<string, unknown>[] = [
       ...plan.filter((p) => p.createNight && p.date >= bangkokNow(now).date).map((p) => ({ run_id: runId, mode: 'shadow', kind: 'create_night', event_date: p.date, detail: { night: p.createNight, bokunGuests: p.bokun.guests } })),
