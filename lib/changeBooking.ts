@@ -1,7 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { bangkokNow } from '@/lib/bookingAvailability'
+import { BCC_PRODUCT_SLUG, bangkokNow, isCancelledEvent } from '@/lib/bookingAvailability'
 import { cancelBooking, rescheduleBooking, seatsTaken } from '@/lib/bookingActions'
-import { moveDates, nightOn, proposeDate } from '@/lib/bookingOptions'
+import { nightOn, proposeDate } from '@/lib/bookingOptions'
+import { loadBccInstancesByIds } from '@/lib/waitlist/bccInstances'
+import { otaNightName, otaNightSlug } from '@/lib/ota-import/nights'
+import { addDaysISO } from '@/lib/dates'
 import { creditExpiry, ensureGuest, logActivity } from '@/lib/guests'
 import { formatEventDateLong } from '@/lib/dates'
 import { sendEmail } from '@/lib/sendEmail'
@@ -52,6 +55,53 @@ async function nightFor(db: SupabaseClient, b: any) {
   return data as any
 }
 
+export interface OwnerDate {
+  date: string
+  eventId: string | null
+  nightName: string
+  /** night = on the calendar; weekend = a Fri/Sat with no night yet (created OFF when used) */
+  kind: 'night' | 'weekend'
+  on: boolean
+  capacity: number | null
+  seatsLeft: number | null
+  /** not enough seats for this party (the owner can still move them) */
+  full: boolean
+  past: boolean
+}
+
+// Owner's calendar (9 Dec 2026): unlike the guest's own choices (moveDates),
+// the owner sees EVERY Club Crawl night — today, full ones, nights still OFF
+// and the last 30 days (to record where a guest actually came) — each with
+// its seats left. Plus every future Fri/Sat with no night yet.
+export const OWNER_BACK_DAYS = 30
+export const OWNER_AHEAD_DAYS = 120
+export async function ownerMoveDates(db: SupabaseClient, excludeEventId: string, quantity: number, now = new Date()): Promise<OwnerDate[]> {
+  const today = bangkokNow(now).date
+  const from = addDaysISO(today, -OWNER_BACK_DAYS), until = addDaysISO(today, OWNER_AHEAD_DAYS)
+  const { data: product } = await db.from('products').select('id').eq('slug', BCC_PRODUCT_SLUG).maybeSingle()
+  if (!product) return []
+  const { data: rows } = await db.from('event_dates').select('id, event_date, night_slug, night_name, is_open, operation_verdict, capacity')
+    .eq('product_id', (product as any).id).gte('event_date', from).lte('event_date', until)
+  const all = ((rows ?? []) as any[]).filter((r) => r.id !== excludeEventId && !isCancelledEvent(r))
+  const inst = all.length ? await loadBccInstancesByIds(db, all.map((r) => r.id), now) : []
+  const byId = new Map(inst.map((i) => [i.id, i]))
+  const out: OwnerDate[] = all.map((r) => {
+    const i = byId.get(r.id)
+    const seatsLeft = i?.remaining ?? (r.capacity == null ? null : r.capacity)
+    return {
+      date: r.event_date, eventId: r.id, nightName: i?.nightName ?? r.night_name ?? r.night_slug, kind: 'night',
+      on: !!r.is_open || r.operation_verdict === 'Operation Confirmed', capacity: r.capacity ?? null, seatsLeft,
+      full: seatsLeft != null && seatsLeft < quantity, past: r.event_date < today,
+    }
+  })
+  const taken = new Set(((rows ?? []) as any[]).map((r) => r.event_date))
+  for (let d = addDaysISO(today, 1); d <= until; d = addDaysISO(d, 1)) {
+    const dow = new Date(d + 'T00:00:00Z').getUTCDay()
+    if ((dow === 5 || dow === 6) && !taken.has(d)) out.push({ date: d, eventId: null, nightName: otaNightName(otaNightSlug(d, [])), kind: 'weekend', on: false, capacity: null, seatsLeft: null, full: false, past: false })
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.nightName.localeCompare(b.nightName))
+}
+
 /** What the panel shows: the booking, what's allowed, and the nights it can move to. */
 export async function loadChange(db: SupabaseClient, table: BookingTable, id: string, now = new Date()) {
   const b = await load(db, table, id)
@@ -60,7 +110,7 @@ export async function loadChange(db: SupabaseClient, table: BookingTable, id: st
   const ota = table === 'ota_bookings'
   const active = ota ? !GONE.includes(b.booking_status ?? '') : b.status === 'confirmed'
   const quantity = b.quantity ?? 1
-  const dates = active ? await moveDates(db, night?.id ?? '', quantity) : []
+  const dates = active ? await ownerMoveDates(db, night?.id ?? '', quantity, now) : []
   const { data: open } = ota ? { data: null } : await db.from('booking_options').select('id, reason, status, proposed_event_id, sent_at').eq('booking_id', id).in('status', ['sent', 'chosen']).maybeSingle()
   return {
     table, id,
@@ -77,6 +127,7 @@ export async function loadChange(db: SupabaseClient, table: BookingTable, id: st
     refundLocked: refundLocked(b.event_date, now),
     canCredit: !ota && active && Number(b.total_paid ?? 0) > 0,
     openOption: open ?? null,
+    today: bangkokNow(now).date,
     dates,
   }
 }
