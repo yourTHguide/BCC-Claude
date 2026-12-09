@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
+import NightCalendar, { keyOf } from '../../NightCalendar'
 
 // Change booking (ops Phase 4): one panel for website and OTA bookings, with
 // the four options. Same-day rule: refunds locked from 7 PM on the night.
@@ -36,7 +37,7 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
 
   async function act(action: string, ask?: string) {
     if (ask && !confirm(ask)) return
-    const date = d?.dates.find((x: any) => x.date === pick)
+    const date = d?.dates.find((x: any) => keyOf(x) === pick)
     setBusy(true); setError(''); setDone(''); setCopyText('')
     const r = await fetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -63,7 +64,7 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
 
   const b = d.booking
   const ota = d.table === 'ota_bookings'
-  const chosen = d.dates.find((x: any) => x.date === pick)
+  const chosen = d.dates.find((x: any) => keyOf(x) === pick)
   return (
     <div className="mx-auto max-w-2xl px-4 pb-16 pt-6 font-inter text-white sm:px-6">
       <Link href={b.eventId ? `/dashboard?night=${b.eventId}&date=${b.eventDate}` : '/dashboard?tab=bookings'} className="text-xs text-white/50 hover:underline">← Back</Link>
@@ -121,21 +122,17 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
           {/* Date for 2 and 3 */}
           <section className={`${card} mt-3`}>
             <b>Pick the new night</b> <span className="text-sm text-white/50">(for options 2 and 3)</span>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {d.dates.slice(0, 16).map((x: any) => (
-                <button key={x.date} onClick={() => setPick(x.date)} title={x.kind === 'weekend' ? 'No night set up yet — created OFF when used' : x.nightName}
-                  className={`rounded-full border px-3 py-1 text-sm ${pick === x.date ? 'border-accent-primary bg-accent-primary/20' : 'border-white/15 text-white/80'}`}>
-                  {pretty(x.date)}{x.kind === 'weekend' ? ' *' : ''}
-                </button>
-              ))}
-              {d.dates.length > 16 && (
-                <select value={d.dates.slice(0, 16).some((x: any) => x.date === pick) ? '' : pick} onChange={(e) => setPick(e.target.value)} className="rounded-full border border-white/15 bg-transparent px-3 py-1 text-sm">
-                  <option value="">More…</option>
-                  {d.dates.slice(16).map((x: any) => <option key={x.date} value={x.date}>{pretty(x.date)} · {x.nightName}</option>)}
-                </select>
-              )}
-            </div>
-            {chosen && <p className="mt-2 text-xs text-white/50">{chosen.nightName}{chosen.kind === 'weekend' ? ' — no night on the calendar yet; it’s created OFF when you move or the guest accepts' : ''}</p>}
+            <NightCalendar dates={d.dates} today={d.today} current={b.eventDate} picked={pick}
+              onPick={(k) => { setPick(k); const x = d.dates.find((y: any) => keyOf(y) === k); setForce(!!x?.full) }} />
+            {chosen && (
+              <p className="mt-2 text-sm text-white/80">
+                Picked: <b>{pretty(chosen.date)} · {chosen.nightName}</b>
+                {chosen.kind === 'weekend' ? <span className="text-white/50"> — no night on the calendar yet; it’s created OFF when you move or the guest accepts</span>
+                  : <span className="text-white/50"> — {chosen.on ? 'ON' : 'OFF'}{chosen.seatsLeft != null ? `, ${Math.max(chosen.seatsLeft, 0)} seat${chosen.seatsLeft === 1 ? '' : 's'} left` : ''}</span>}
+                {chosen.full && <span className="block text-amber-200">Full for {b.quantity} — “Allow even if full” is ticked for you. Fine if fewer guests are really coming.</span>}
+                {chosen.past && <span className="block text-white/50">A past night — use this to record where the guest actually came.</span>}
+              </p>
+            )}
             <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={2} maxLength={1000} placeholder="Message to the guest (optional) — e.g. why we need to move"
               className="mt-3 w-full rounded-lg border border-white/15 bg-transparent px-3 py-2 text-sm" />
           </section>
@@ -145,14 +142,14 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
             <b>2. Move to the night I picked</b>
             <p className="mt-1 text-sm text-white/60">Moved now — only when the guest already agreed. {ota ? `Reports show the real night and the Bókun sync won’t move it back. Change it on ${b.sourceLabel} too.` : 'The guest gets the new ticket by email.'}</p>
             <label className="mt-2 flex items-center gap-2 text-xs text-white/50"><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Allow even if the night is full</label>
-            <button disabled={busy || !pick} onClick={() => act('move', `Move ${b.guestName} to ${pretty(pick)} now?`)} className={`${btn} mt-3 border border-white/20`}>Move now</button>
+            <button disabled={busy || !pick || (!!chosen?.full && !force)} onClick={() => act('move', `Move ${b.guestName} to ${pretty(pick)} now?`)} className={`${btn} mt-3 border border-white/20`}>Move now</button>
           </section>
 
           {/* 3. Propose */}
           <section className={`${card} mt-3`}>
             <b>3. Propose the night to the guest</b>
             <p className="mt-1 text-sm text-white/60">{ota ? `Gives you a message to paste in the ${b.sourceLabel} inbox. Nothing moves until they say yes (then use option 2).` : b.email ? 'The guest gets an email to accept it, keep credit or ask for a refund. No answer in 48 h → credit.' : 'No email on file — move it directly instead.'}</p>
-            <button disabled={busy || !pick || (!ota && !b.email)} onClick={() => act('propose')} className={`${btn} mt-3 border border-white/20`}>{ota ? 'Write the message' : 'Send to guest'}</button>
+            <button disabled={busy || !pick || !!chosen?.past || (!ota && !b.email)} onClick={() => act('propose')} className={`${btn} mt-3 border border-white/20`}>{ota ? 'Write the message' : 'Send to guest'}</button>
           </section>
 
           {/* 4. Credit */}

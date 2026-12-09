@@ -142,3 +142,27 @@ test('4. credit: website only — booking cancelled, credit for 12 months, guest
   assert.match((globalThis as any).__mail.sent.at(-1).subject, /Your credit for TGIF Bangkok is ready/)
   assert.equal((await call('POST', 'bookings', 'w1', { action: 'credit' })).status, 409, 'only once')
 })
+
+// Owner's calendar (9 Dec 2026): today, full nights, OFF nights and recent
+// past nights are all offered (the guest's own choices still hide them).
+test('owner calendar: offers today, full, OFF and past nights with seats left; a full night can be forced', async () => {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date())
+  const ago = new Date(Date.parse(today + 'T00:00:00Z') - 4 * 864e5).toISOString().slice(0, 10)
+  const base = { product_id: 'p-bcc', van_count: 1, van2_state: 'open', operation_verdict: 'Pending', price_override: null, start_time_override: null }
+  db.insertRow('event_dates', { ...base, id: '66666666-6666-4666-8666-666666666666', event_date: today, night_slug: 'tonight', night_name: 'Tonight Night', is_open: true, capacity: 2 })
+  db.insertRow('bookings', { id: 'w-full', event_id: '66666666-6666-4666-8666-666666666666', event_date: today, night_slug: 'tonight', night_name: 'Tonight Night', status: 'confirmed', quantity: 1, guest_name: 'X', total_paid: 1200, created_at: '2026-11-02T00:00:00Z' })
+  db.insertRow('event_dates', { ...base, id: '77777777-7777-4777-8777-777777777777', event_date: ago, night_slug: 'past', night_name: 'Past Night', is_open: false, capacity: 10 })
+  const { json } = await call('GET', 'ota_bookings', 'o1')
+  const by = Object.fromEntries(json.dates.filter((x: any) => x.eventId).map((x: any) => [x.nightName, x]))
+  assert.equal(by['Tonight Night'].full, true)
+  assert.equal(by['Tonight Night'].seatsLeft, 1)
+  assert.equal(by['Past Night'].past, true)
+  assert.equal(by['Past Night'].on, false)
+  assert.equal(by['TGIF Bangkok'], undefined, 'the night they are on is not offered')
+  assert.equal(json.today, today)
+
+  assert.equal((await call('POST', 'ota_bookings', 'o1', { action: 'move', targetEventId: '66666666-6666-4666-8666-666666666666' })).status, 409)
+  const ok = await call('POST', 'ota_bookings', 'o1', { action: 'move', targetEventId: '66666666-6666-4666-8666-666666666666', force: true })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.json.eventDate, today)
+})
