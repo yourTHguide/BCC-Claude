@@ -4,8 +4,9 @@
 // lib/bookingActions.ts via the API routes.
 import { getServiceSupabase } from '@/lib/supabase'
 import { bangkokToday, addDaysISO } from '@/lib/dates'
+import { formatBookingReference } from '@/lib/bookingReference'
 
-export type Period = 'upcoming' | 'this-week' | 'next-week' | 'this-month' | 'next-month' | 'last-30' | 'custom'
+export type Period = 'upcoming' | 'this-week' | 'next-week' | 'this-month' | 'next-month' | 'last-30' | 'all' | 'custom'
 export type StatusFilter = 'active' | 'cancelled' | 'refund-pending' | 'refunded' | 'all'
 
 export const PERIOD_LABEL: Record<Period, string> = {
@@ -14,6 +15,7 @@ export const PERIOD_LABEL: Record<Period, string> = {
   'next-week': 'Next week',
   'this-month': 'This month',
   'next-month': 'Next month',
+  all: 'All dates',
   'last-30': 'Past 30 days',
   custom: 'Custom dates',
 }
@@ -32,6 +34,8 @@ export interface BookingFilters {
   source?: string
   status: StatusFilter
   q?: string
+  /** /dashboard's Bookings tab: Club Crawl only (/operator shows every brand). */
+  clubCrawlOnly?: boolean
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/
@@ -48,7 +52,8 @@ export function parseFilters(sp: Record<string, string | string[] | undefined>):
     product: one(sp.product),
     source: one(sp.source),
     status: ['active', 'cancelled', 'refund-pending', 'refunded', 'all'].includes(status) ? status : 'active',
-    q: one(sp.q)?.trim() || undefined,
+    q: one(sp.q)?.trim().replace(/,/g, '') || undefined,
+    clubCrawlOnly: one(sp.brand) === 'bcc' || undefined,
   }
 }
 
@@ -65,6 +70,8 @@ export function periodRange(f: Pick<BookingFilters, 'period' | 'from' | 'to'>, t
     case 'this-month': return { from: monthStart(y, m), to: monthEnd(y, m) }
     case 'next-month': return m === 12 ? { from: monthStart(y + 1, 1), to: monthEnd(y + 1, 1) } : { from: monthStart(y, m + 1), to: monthEnd(y, m + 1) }
     case 'last-30': return { from: addDaysISO(today, -30), to: addDaysISO(today, -1) }
+    // Everything kept: website bookings and OTA imports start July 2026.
+    case 'all': return { from: '2026-07-01', to: addDaysISO(today, 365) }
     case 'custom': {
       const from = f.from ?? today
       const to = f.to && f.to >= from ? f.to : addDaysISO(from, 30)
@@ -101,6 +108,12 @@ export interface BookingRow {
   hasStripePayment: boolean
   bookedForDate: string | null
   bookingRef: string | null
+  /** What the owner searches by: website reference as on the ticket email (e.g. BAN-4A78E2) or the platform's booking code. */
+  code: string | null
+  /** Phone from the booking, else from the Bókun copy. */
+  phone: string | null
+  /** What the guest filled in on /night (name, email, WhatsApp), once matched to this booking. */
+  guestInfo: { name: string | null; email: string | null; phone: string | null; at: string } | null
   notes: string | null
   createdAt: string
 }
@@ -155,6 +168,20 @@ function matchesStatus(r: BookingRow, s: StatusFilter): boolean {
   return rs === s
 }
 
+// Search: name, email, phone, booking code, attendees, the night, and the date
+// written either way ("2026-12-16", "16 dec", "dec 16", "tue 16 dec").
+function searchText(r: BookingRow): string {
+  const d = new Date(r.eventDate + 'T00:00:00Z')
+  const dates = [
+    r.eventDate,
+    d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
+    d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+    d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }),
+  ]
+  return [r.guestName, r.email, r.whatsapp, r.phone, r.bookingRef, r.code, r.nightName, r.guestInfo?.name, r.guestInfo?.email, r.guestInfo?.phone, ...r.attendees, ...dates]
+    .filter(Boolean).join(' | ').toLowerCase().replace(/,/g, '')
+}
+
 export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageData> {
   const supabase = getServiceSupabase()
   const range = periodRange(f)
@@ -187,6 +214,29 @@ export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageD
   const eventById = new Map(events.map((e) => [e.id, e]))
   const eventBySlot = new Map(events.map((e) => [`${e.event_date}|${e.night_slug}`, e]))
 
+  const productSlug = new Map<string, string>((pRes.data ?? []).map((p: any) => [p.id, p.slug]))
+  // What guests filled in on /night, matched to their booking.
+  const joins = new Map<string, BookingRow['guestInfo']>()
+  const ids = [...((bRes.data ?? []) as any[]).map((b) => b.id), ...((oRes.data ?? []) as any[]).map((o) => o.id)]
+  if (ids.length) {
+    const { data: nj } = await supabase.from('night_joins').select('match_kind, booking_id, name, email, phone, created_at').eq('status', 'matched').in('booking_id', ids)
+    for (const j of (nj ?? []) as any[]) joins.set(`${j.match_kind}:${j.booking_id}`, { name: j.name ?? null, email: j.email ?? null, phone: j.phone ?? null, at: j.created_at })
+  }
+  // Phone from the Bókun copy, by the platform's booking code.
+  const bokunPhone = new Map<string, string>()
+  const refs = ((oRes.data ?? []) as any[]).map((o) => o.booking_ref).filter(Boolean)
+  if (refs.length) {
+    const [{ data: byPlat }, { data: byCode }] = await Promise.all([
+      supabase.from('bokun_bookings').select('platform_code, bokun_code, phone').in('platform_code', refs),
+      supabase.from('bokun_bookings').select('platform_code, bokun_code, phone').in('bokun_code', refs),
+    ])
+    for (const k of [...((byPlat ?? []) as any[]), ...((byCode ?? []) as any[])]) {
+      if (!k.phone) continue
+      if (k.platform_code) bokunPhone.set(String(k.platform_code).toUpperCase(), k.phone)
+      if (k.bokun_code) bokunPhone.set(String(k.bokun_code).toUpperCase(), k.phone)
+    }
+  }
+
   const rows: BookingRow[] = []
   for (const b of (bRes.data ?? []) as any[]) {
     if (b.is_test) continue
@@ -204,7 +254,8 @@ export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageD
       source: 'website', sourceLabel: 'Website',
       status: b.status, bookingStatus: b.booking_status ?? null, attendance: b.attendance_status ?? null,
       paymentMethod: b.payment_method ?? null, hasStripePayment: !!b.stripe_payment_id,
-      bookedForDate: b.booked_for_date ?? null, bookingRef: null, notes: b.notes ?? null, createdAt: b.created_at,
+      bookedForDate: b.booked_for_date ?? null, bookingRef: null, code: formatBookingReference(pid ? productSlug.get(pid) ?? null : null, b.id),
+      phone: b.guest_phone ?? null, guestInfo: joins.get(`bookings:${b.id}`) ?? null, notes: b.notes ?? null, createdAt: b.created_at,
     })
   }
   for (const o of (oRes.data ?? []) as any[]) {
@@ -221,7 +272,8 @@ export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageD
       source: o.source, sourceLabel: OTA_SOURCE_LABEL[o.source] ?? o.source,
       status: 'confirmed', bookingStatus: o.booking_status ?? null, attendance: o.attendance_status ?? null,
       paymentMethod: null, hasStripePayment: false,
-      bookedForDate: o.booked_for_date ?? null, bookingRef: o.booking_ref ?? null, notes: o.notes ?? null, createdAt: o.created_at,
+      bookedForDate: o.booked_for_date ?? null, bookingRef: o.booking_ref ?? null, code: o.booking_ref ?? null,
+      phone: bokunPhone.get(String(o.booking_ref ?? '').toUpperCase()) ?? null, guestInfo: joins.get(`ota_bookings:${o.id}`) ?? null, notes: o.notes ?? null, createdAt: o.created_at,
     })
   }
 
@@ -231,8 +283,9 @@ export async function loadBookingsPage(f: BookingFilters): Promise<BookingsPageD
     (!f.event || r.eventKey === f.event) &&
     (!f.product || r.productId === f.product) &&
     (!f.source || r.source === f.source) &&
+    (!f.clubCrawlOnly || r.isClubCrawl) &&
     matchesStatus(r, f.status) &&
-    (!q || [r.guestName, r.email, r.whatsapp, r.bookingRef, ...r.attendees].some((v) => v?.toLowerCase().includes(q)))
+    (!q || searchText(r).includes(q))
   )
 
   const groupsMap = new Map<string, EventGroup>()

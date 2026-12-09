@@ -55,6 +55,7 @@ export default function RequestsPage() {
             <div className="mt-3 flex gap-2">
               <button disabled={!!busy} onClick={() => act(q.id, true, q.guestName ?? 'the guest')} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold disabled:opacity-40">Approve</button>
               <button disabled={!!busy} onClick={() => act(q.id, false, q.guestName ?? 'the guest')} className="rounded-lg border border-white/20 px-4 py-2 text-sm disabled:opacity-40">Decline</button>
+              {q.bookingId && <a href={`/dashboard/booking/bookings/${q.bookingId}`} className="ml-auto self-center text-sm text-white/60 underline-offset-4 hover:underline">Something else? Change booking →</a>}
             </div>
           </section>
         ))}

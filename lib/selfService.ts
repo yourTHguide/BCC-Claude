@@ -159,7 +159,7 @@ export async function pendingRequests(db: SupabaseClient) {
   return rows.map((r) => {
     const b = bm.get(r.booking_id) ?? {}
     const t = r.target_event_id ? em.get(r.target_event_id) : null
-    return { id: r.id, kind: r.kind, note: r.note, createdAt: r.created_at, guestName: b.guest_name, guestEmail: b.guest_email, nightName: b.night_name, date: b.event_date, quantity: b.quantity, target: t ? { date: t.event_date, nightName: t.night_name } : null }
+    return { id: r.id, bookingId: r.booking_id, kind: r.kind, note: r.note, createdAt: r.created_at, guestName: b.guest_name, guestEmail: b.guest_email, nightName: b.night_name, date: b.event_date, quantity: b.quantity, target: t ? { date: t.event_date, nightName: t.night_name } : null }
   })
 }
 

@@ -156,7 +156,14 @@ export default function VanPanel({ eventId }: { eventId: string }) {
             </div>
           )}
           {note && <p style={{ fontSize: '12px', color: '#6EE7B7', margin: '6px 0 0' }}>{note}</p>}
-          {ota.length > 0 && <p style={{ fontSize: '12px', color: '#FCD34D', margin: '4px 0 0' }}>Handle on the platform (OTA): {ota.map((o: any) => `${o.name} (${o.source}, ${o.quantity})`).join(', ')}</p>}
+          {ota.length > 0 && (
+            <p style={{ fontSize: '12px', color: '#FCD34D', margin: '4px 0 0' }}>
+              Handle on the platform (OTA) — tap a guest to refund, move or write the platform message:{' '}
+              {ota.map((o: any, i: number) => (
+                <span key={o.id}>{i ? ', ' : ''}<a href={`/dashboard/booking/ota_bookings/${o.id}`} style={{ color: '#FCD34D', textDecoration: 'underline' }}>{o.name} ({o.source}, {o.quantity})</a></span>
+              ))}
+            </p>
+          )}
           {(d.options ?? []).length > 0 && (
             <div style={{ marginTop: '8px', display: 'grid', gap: '6px' }}>
               {d.options.map((o: any) => (
