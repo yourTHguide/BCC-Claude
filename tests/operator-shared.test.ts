@@ -38,3 +38,30 @@ test('home and night page: tonight\'s Club Crawl night is flagged for the shared
   assert.equal((await getEventInstance('e-bcc'))!.isClubCrawl, true)
   assert.equal((await getEventInstance('e-smc'))!.isClubCrawl, false)
 })
+
+// /dashboard Bookings tab (9 Dec 2026): website + imported bookings in one
+// list, Club Crawl only, searchable by name / code / date, with what the
+// guest filled in on /night and the phone from the Bókun copy.
+test('dashboard Bookings tab: Club Crawl only, search by name, code and date, guest info attached', async () => {
+  db.insertRow('ota_bookings', { id: 'o-2', event_date: today, night_slug: 'tgif', source: 'gyg', quantity: 1, guest_name: 'Dana Smith', booking_ref: 'GYGXYZ123', created_at: '2026-11-02T00:00:00Z' })
+  db.insertRow('bokun_bookings', { bokun_booking_id: 'b1', bokun_code: 'BCC-T1', platform_code: 'GYGXYZ123', phone: '+44 7700 900123', status: 'CONFIRMED', event_date: today })
+  db.insertRow('night_joins', { id: 'j1', status: 'matched', match_kind: 'ota_bookings', booking_id: 'o-2', name: 'Dana', email: 'dana@example.com', phone: '+447700900123', created_at: '2026-11-03T00:00:00Z' })
+  const ids = async (sp: Record<string, string>) => (await loadBookingsPage({ ...parseFilters({ period: 'upcoming', status: 'all', ...sp }), clubCrawlOnly: true })).groups.flatMap((g) => g.rows.map((r) => r.id)).sort()
+
+  assert.deepEqual(await ids({}), ['o-2', 'o-bcc', 'w-bcc'])                 // Single Meet Club left out
+  assert.deepEqual(await ids({ q: 'dana' }), ['o-2'])                        // name
+  assert.deepEqual(await ids({ q: 'gygxyz' }), ['o-2'])                      // platform code
+  assert.deepEqual(await ids({ q: 'dana@example.com' }), ['o-2'])            // what they filled in on /night
+  assert.deepEqual(await ids({ source: 'gyg' }), ['o-2'])                    // platform filter
+  const [y, m, d] = today.split('-').map(Number)
+  const dayMonth = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).toLowerCase()
+  assert.deepEqual(await ids({ q: dayMonth }), ['o-2', 'o-bcc', 'w-bcc'])   // date, e.g. "9 dec"
+  assert.deepEqual(await ids({ q: today }), ['o-2', 'o-bcc', 'w-bcc'])
+
+  const row = (await loadBookingsPage({ ...parseFilters({ period: 'upcoming', status: 'all', q: 'dana' }), clubCrawlOnly: true })).groups[0].rows[0]
+  assert.equal(row.code, 'GYGXYZ123')
+  assert.equal(row.phone, '+44 7700 900123')
+  assert.equal(row.guestInfo?.email, 'dana@example.com')
+  const web = (await loadBookingsPage({ ...parseFilters({ period: 'upcoming', status: 'all', q: 'TGIF' }), clubCrawlOnly: true })).groups.flatMap((g) => g.rows).find((r) => r.id === 'w-bcc')!
+  assert.equal(web.code, 'BAN-WBCC')  // same reference the guest's ticket email shows
+})

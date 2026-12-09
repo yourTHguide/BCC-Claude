@@ -9,6 +9,7 @@ import MeetupSender, { type MeetupPalette, type MeetupGuest } from '@/components
 import { peopleHere } from '@/lib/arrivals'
 import DoorList, { type DoorListTheme } from '@/components/doorlist/DoorList'
 import OtaImport from '@/components/operations/OtaImport'
+import BookingsTab from './BookingsTab'
 import AddNightPanel, { OnSaleToggle } from './AddNightPanel'
 import VanPanel from './VanPanel'
 import MissionControl from './MissionControl'
@@ -85,23 +86,6 @@ interface Booking {
   notes?: string | null
   // Named guests (Single Meet Club); empty for bookings without them.
   booking_attendees?: { full_name: string; position: number }[]
-}
-
-// A wa.me link to message the guest, with a greeting ready. Thai local
-// numbers (0XXXXXXXXX) get +66; anything else is used as given.
-function whatsappUrl(b: Booking): string | null {
-  const raw = b.guest_whatsapp || b.guest_phone || b.night_phone || ''
-  let digits = raw.replace(/\D/g, '')
-  if (!raw.trim().startsWith('+') && /^0\d{9}$/.test(digits)) digits = '66' + digits.slice(1)
-  if (digits.length < 8) return null
-  const first = (b.guest_name || '').trim().split(/\s+/)[0] || 'there'
-  const day = new Date(b.event_date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
-  return `https://wa.me/${digits}?text=${encodeURIComponent(`Hi ${first}, this is Bangkok Club Crawl about your booking for ${b.night_name} on ${day}. `)}`
-}
-
-// "Cancelled & refunded" when /api/cancel-booking recorded a Stripe refund.
-function cancelledLabel(b: Booking): string {
-  return /refunded via Stripe/.test(b.notes ?? '') ? 'Cancelled & refunded' : 'Cancelled'
 }
 
 // "1. Ana, 2. Ben" — only for bookings with more than one named guest.
@@ -1111,28 +1095,12 @@ export default function Dashboard() {
   const [calYear, setCalYear] = useState(new Date().getFullYear())
   const [calMonth, setCalMonth] = useState(new Date().getMonth())
   const [events, setEvents] = useState<EventDate[]>([])
-  const [allBookings, setAllBookings] = useState<Booking[]>([])
-  const [bookingEvent, setBookingEvent] = useState('all')
-  const [bookingDate, setBookingDate] = useState('upcoming')
-  const [bookingStatus, setBookingStatus] = useState('all')
   const [selectedEvent, setSelectedEvent] = useState<EventDate|null>(null)
   // "Add a night" (Nov 2026): the empty upcoming day that was tapped.
   const [addNightDate, setAddNightDate] = useState<string|null>(null)
   useEffect(() => { if (selectedEvent) setAddNightDate(null) }, [selectedEvent])
   const [loading, setLoading] = useState(false)
-  const [resendState, setResendState] = useState<Record<string,'idle'|'sending'|'sent'|'error'>>({})
 
-
-  // Bookings tab filters (client-side; the list is already loaded).
-  const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' })
-  const filteredBookings = allBookings.filter(b => {
-    if (bookingEvent !== 'all' && b.night_name !== bookingEvent) return false
-    if (bookingStatus !== 'all' && b.status !== bookingStatus) return false
-    if (bookingDate === 'upcoming') return b.event_date >= todayIso
-    if (bookingDate === 'past') return b.event_date < todayIso
-    if (bookingDate !== 'all') return b.event_date === bookingDate
-    return true
-  })
 
   const loadEvents = useCallback(async () => {
     setLoading(true)
@@ -1159,33 +1127,7 @@ export default function Dashboard() {
     }
   }, [events, openNightId])
 
-  const loadBookings = useCallback(async () => {
-    const res = await fetch('/api/admin/dashboard/bookings')
-    const data = await res.json().catch(() => ({} as any))
-    setAllBookings(data.bookings||[])
-  }, [])
-
-  async function resendConfirmation(bookingId: string) {
-    setResendState(s => ({ ...s, [bookingId]: 'sending' }))
-    try {
-      const res = await fetch('/api/resend-confirmation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingId }),
-      })
-      const data = await res.json()
-      if (res.ok && data.success) {
-        setResendState(s => ({ ...s, [bookingId]: 'sent' }))
-        setTimeout(() => setResendState(s => ({ ...s, [bookingId]: 'idle' })), 3000)
-      } else {
-        setResendState(s => ({ ...s, [bookingId]: 'error' }))
-      }
-    } catch {
-      setResendState(s => ({ ...s, [bookingId]: 'error' }))
-    }
-  }
-
-  useEffect(() => { loadEvents(); loadBookings() }, [loadEvents, loadBookings])
+  useEffect(() => { loadEvents() }, [loadEvents])
 
 
   // Build calendar grid
@@ -1474,116 +1416,8 @@ export default function Dashboard() {
       {/* Bookings Tab */}
       {activeTab === 'bookings' && (
         <div style={{ padding:'24px', maxWidth:'900px', margin:'0 auto' }}>
-          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'24px' }}>
-            <h1 style={{ fontWeight:600, fontSize:'20px', margin:0 }}>Bookings</h1>
-            <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.40)' }}>
-              {filteredBookings.filter(b => b.status === 'confirmed').length} confirmed · {filteredBookings.filter(b => b.status === 'cancelled').length} cancelled
-            </p>
-          </div>
-
-          <OtaImport />
-
-          {allBookings.length > 0 && (
-            <div style={{ display:'flex', flexWrap:'wrap', gap:'10px', marginBottom:'16px' }}>
-              <select value={bookingEvent} onChange={e => setBookingEvent(e.target.value)} style={{ ...S.input, width:'auto', minWidth:'180px', flex:'1 1 180px' }} aria-label="Filter by event">
-                <option value="all">All events</option>
-                {Array.from(new Set(allBookings.map(b => b.night_name).filter(Boolean))).sort().map(n => <option key={n} value={n}>{n}</option>)}
-              </select>
-              <select value={bookingDate} onChange={e => setBookingDate(e.target.value)} style={{ ...S.input, width:'auto', minWidth:'160px', flex:'1 1 160px' }} aria-label="Filter by date">
-                <option value="upcoming">Upcoming dates</option>
-                <option value="past">Past dates</option>
-                <option value="all">All dates</option>
-                {Array.from(new Set(allBookings.map(b => b.event_date))).sort().map(d => (
-                  <option key={d} value={d}>{new Date(d+'T00:00:00').toLocaleDateString('en',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}</option>
-                ))}
-              </select>
-              <select value={bookingStatus} onChange={e => setBookingStatus(e.target.value)} style={{ ...S.input, width:'auto', minWidth:'140px', flex:'1 1 140px' }} aria-label="Filter by status">
-                <option value="all">All statuses</option>
-                <option value="confirmed">Confirmed</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            </div>
-          )}
-
-          {allBookings.length === 0 && (
-            <div style={{ ...S.card, textAlign:'center', padding:'48px' }}>
-              <p style={{ color:'rgba(255,255,255,0.40)' }}>No bookings yet.</p>
-            </div>
-          )}
-
-          {allBookings.length > 0 && filteredBookings.length === 0 && (
-            <div style={{ ...S.card, textAlign:'center', padding:'32px' }}>
-              <p style={{ color:'rgba(255,255,255,0.40)', margin:0 }}>No bookings match these filters.</p>
-            </div>
-          )}
-
-          <div style={{ display:'flex', flexDirection:'column', gap:'10px' }}>
-            {filteredBookings.map(b => {
-              const dateObj = new Date(b.event_date+'T00:00:00')
-              const formattedDate = dateObj.toLocaleDateString('en',{weekday:'short',day:'numeric',month:'short'})
-              const cancelled = b.status === 'cancelled'
-              return (
-                <div key={b.id} style={{ ...S.card, display:'flex', justifyContent:'space-between', alignItems:'center', flexWrap:'wrap', gap:'12px', ...(cancelled ? { opacity:0.55 } : {}) }}>
-                  <div style={{ display:'flex', gap:'16px', alignItems:'center' }}>
-                    {/* Date badge */}
-                    <div style={{ background:'linear-gradient(135deg,#EA003A,#820065)', borderRadius:'8px', padding:'6px 12px', textAlign:'center', flexShrink:0 }}>
-                      <p style={{ fontWeight:700, fontSize:'16px', color:'#fff', margin:0, lineHeight:1 }}>{dateObj.getDate()}</p>
-                      <p style={{ fontWeight:600, fontSize:'9px', color:'rgba(255,255,255,0.80)', margin:0, letterSpacing:'0.1em' }}>{dateObj.toLocaleString('en',{month:'short'}).toUpperCase()}</p>
-                    </div>
-                    <div>
-                      <p style={{ fontWeight:600, fontSize:'14px', color:'#fff', margin:'0 0 3px' }}>
-                        {b.guest_name||b.guest_email}
-                        {cancelled && (
-                          <span style={{ marginLeft:'8px', fontSize:'10px', fontWeight:700, letterSpacing:'0.06em', textTransform:'uppercase', color:'#EA003A', border:'1px solid rgba(234,0,58,0.5)', borderRadius:'4px', padding:'1px 6px' }}>
-                            {cancelledLabel(b)}
-                          </span>
-                        )}
-                      </p>
-                      <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', margin:0 }}>
-                        {b.night_name} · {formattedDate}
-                      </p>
-                      <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.35)', margin:'2px 0 0', overflowWrap:'anywhere' }}>
-                        {b.guest_email} · {b.guest_phone}
-                      </p>
-                    </div>
-                  </div>
-                  {/* Wraps on phones so the buttons never run off the screen. */}
-                  <div style={{ display:'flex', gap:'10px 16px', alignItems:'center', flexWrap:'wrap', minWidth:0, maxWidth:'100%' }}>
-                    <div style={{ textAlign:'right' }}>
-                      <p style={{ fontWeight:700, fontSize:'16px', color:'#fff', margin:0 }}>฿{b.total_paid.toLocaleString()}</p>
-                      <p style={{ fontSize:'11px', color:'rgba(255,255,255,0.40)', margin:'2px 0 0' }}>
-                        {b.quantity} ticket{b.quantity>1?'s':''} · {b.source}
-                        {b.promo_code && ` · ${b.promo_code}`}
-                      </p>
-                    </div>
-                    {!cancelled && (
-                    <>
-                    <button
-                onClick={() => resendConfirmation(b.id)}
-                disabled={resendState[b.id]==='sending'}
-                style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 12px', fontSize:'12px' }}
-              >
-                {resendState[b.id]==='sending' ? 'Sending…' : resendState[b.id]==='sent' ? '✓ Sent' : resendState[b.id]==='error' ? 'Failed — Retry' : 'Resend Email'}
-              </button>
-              {whatsappUrl(b) && (
-                <a href={whatsappUrl(b)!} target="_blank" rel="noopener noreferrer"
-                  style={{ ...S.btn, height:'30px', padding:'0 12px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none', background:'#25D366', color:'#062b14', fontWeight:600 }}>
-                  WhatsApp
-                </a>
-              )}
-              <a href={`/dashboard/booking/bookings/${b.id}`}
-                style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 12px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
-                Change booking
-              </a>
-                    </>
-                    )}
-                    <div style={{ width:'8px', height:'8px', borderRadius:'50%', background: cancelled ? 'rgba(255,255,255,0.25)' : '#22c55e', flexShrink:0 }} />
-                  </div>
-
-                </div>
-              )
-            })}
-          </div>
+          <BookingsTab />
+          <div style={{ marginTop:'32px' }}><OtaImport /></div>
         </div>
       )}
 
