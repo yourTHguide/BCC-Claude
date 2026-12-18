@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { bangkokNow, isCancelledEvent } from '@/lib/bookingAvailability'
 import { loadVanNight } from '@/lib/vanData'
-import { BIG_VAN_SEATS, VAN_MIN, VAN_SEATS, capacityFor } from '@/lib/vans'
+import { VAN_MIN, VAN_SEATS, capacityFor } from '@/lib/vans'
 import { followBokunDate, importBookings, markCancelledFromBokun, openNight, useBokunCount } from './importer'
 import type { DatePlan } from './plan'
 
@@ -118,12 +118,12 @@ export async function checkVans(db: SupabaseClient, eventId: string, source: 'bo
   const ev = d.event
   const night = `${ev.night_name}, ${ev.event_date}`
   let capacity: number | null = ev.capacity
-  const bigVan = (ev.van_count ?? 1) === 1 && ev.capacity === BIG_VAN_SEATS
-  if (d.taken > VAN_SEATS && (ev.van_count ?? 1) < 2 && ev.van2_state !== 'closed' && !bigVan) {
+  // Only Van 2 opens by itself; Van 3–5 are the owner's call (18 Dec 2026).
+  if (d.taken > VAN_SEATS && d.vanCount < 2 && ev.van2_state !== 'closed' && d.bigVans === 0) {
     const a: Activity = { kind: 'van2_opened', eventId: ev.id, eventDate: ev.event_date, alert: true, onceKey: `van2_open:${ev.id}`,
       summary: `${night}: ${d.taken} guests, so Van 2 is now on sale (20 seats). It still needs ${VAN_MIN[2]} guests to run; you decide at 7 PM.` }
     if (await recordActivity(db, source, a)) {
-      capacity = capacityFor(2, 'open', d.taken)
+      capacity = capacityFor(2, 0, 'open', d.taken)
       const { error } = await db.from('event_dates').update({ van_count: 2, van2_state: 'open', capacity }).eq('id', ev.id)
       if (error) { await releaseOnce(db, a.onceKey!); throw error }
       out.push(a)

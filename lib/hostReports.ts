@@ -118,8 +118,9 @@ export function escapeHtml(s: string): string {
 }
 
 // Assigned host, or the owner/admin (who can also use the host view).
-export function canWorkNight(admin: { role: string; displayName: string | null }, hostAssigned: string | null, hostAssigned2: string | null = null): boolean {
-  return admin.role !== 'staff' || (!!admin.displayName && (hostAssigned === admin.displayName || hostAssigned2 === admin.displayName))
+export function canWorkNight(admin: { role: string; displayName: string | null }, hostAssigned: string | null, hostAssigned2: string | null = null, extraHosts: (string | null)[] | null = null): boolean {
+  // Any van's host (Van 1, Van 2, Van 3–5) can work the night.
+  return admin.role !== 'staff' || (!!admin.displayName && (hostAssigned === admin.displayName || hostAssigned2 === admin.displayName || (extraHosts ?? []).includes(admin.displayName)))
 }
 
 export const RECEIPT_TYPES: Record<string, string> = {

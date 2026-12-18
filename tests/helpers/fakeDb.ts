@@ -107,6 +107,7 @@ export class Builder implements PromiseLike<any> {
   lte(c: string, v: any) { return this.f(`${c}<=${v}`, (r) => getPath(r, c) != null && getPath(r, c) <= v) }
   gte(c: string, v: any) { return this.f(`${c}>=${v}`, (r) => getPath(r, c) != null && getPath(r, c) >= v) }
   in(c: string, vs: any[]) { return this.f(`${c} in`, (r) => vs.includes(getPath(r, c))) }
+  contains(c: string, vs: any[]) { return this.f(`${c} contains`, (r) => Array.isArray(getPath(r, c)) && vs.every((v) => getPath(r, c).includes(v))) }
   ilike(c: string, pat: string) {
     const re = new RegExp('^' + pat.replace(/\\([\\%_])/g, '$1').replace(/[.*+?^${}()|[\]]/g, '\\$&') + '$', 'i')
     return this.f(`${c} ilike ${pat}`, (r) => typeof getPath(r, c) === 'string' && re.test(getPath(r, c)))

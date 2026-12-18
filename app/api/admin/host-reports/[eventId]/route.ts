@@ -5,6 +5,7 @@ import { loadDoorGuests } from '@/lib/doorList'
 import { suggestedHostFee } from '@/lib/operator/eventOps'
 import { HOST_EXPENSE_CATEGORIES } from '@/lib/hostReports'
 import { hostPay, syncNightHostPay } from '@/lib/hostPayout'
+import { nightHosts } from '@/lib/nightHosts'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +24,7 @@ export const dynamic = 'force-dynamic'
 
 async function load(db: any, eventId: string) {
   const { data: ev, error } = await db.from('event_dates')
-    .select('id, event_date, night_name, night_slug, host_assigned, host_assigned_2, host_fee_final, host_payment_status')
+    .select('id, event_date, night_name, night_slug, host_assigned, host_assigned_2, extra_hosts, host_fee_final, host_payment_status')
     .eq('id', eventId).maybeSingle()
   if (error || !ev) return null
   const [{ guests }, { data: reports }, { data: expenses }] = await Promise.all([
@@ -44,7 +45,7 @@ export async function GET(_req: NextRequest, { params }: { params: { eventId: st
   if (!d) return NextResponse.json({ error: 'Night not found.' }, { status: 404 })
   const checkedIn = d.guests.reduce((s: number, g: any) => s + (g.arrived ?? 0), 0)
   const total = d.guests.reduce((s: number, g: any) => s + g.quantity, 0)
-  const hosts = [d.ev.host_assigned, d.ev.host_assigned_2].filter(Boolean)
+  const hosts = nightHosts(d.ev)
   const reports = d.reports.map((r) => {
     const pending = pendingOf(d.expenses, r.host_user_id)
     const pay = hostPay(r, d.ev, pending)
@@ -114,7 +115,7 @@ export async function POST(req: NextRequest, { params }: { params: { eventId: st
 
   if (body.action === 'waive_report') {
     const name = String(body.hostName ?? '')
-    const hosts = [d.ev.host_assigned, d.ev.host_assigned_2].filter(Boolean)
+    const hosts = nightHosts(d.ev)
     if (!hosts.includes(name)) return NextResponse.json({ error: 'That host isn’t on this night.' }, { status: 400 })
     const existing = d.reports.find((r) => r.host_name === name)
     if (existing?.status === 'submitted') return NextResponse.json({ error: `${name} already submitted the report.` }, { status: 409 })

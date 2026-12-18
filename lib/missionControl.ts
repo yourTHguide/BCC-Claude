@@ -8,6 +8,7 @@ import { loadInviteViews } from '@/lib/hostInviteData'
 import { loadPlan } from '@/lib/bokun/sync'
 import { hostPay } from '@/lib/hostPayout'
 import { nightChecklist } from '@/lib/tonight'
+import { hostLabel, nightHosts } from '@/lib/nightHosts'
 
 // BCC Mission Control (Nov 2026): the owner's home page. One read of
 // everything that needs attention. To-do items are worked out from the live
@@ -45,7 +46,7 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   const from = monthStart(today, -1)
   const to = addDaysISO(today, 200)
   const { data: nightsRaw, error } = await db.from('event_dates')
-    .select('id, event_date, night_slug, night_name, is_open, capacity, van_count, van2_state, operation_verdict, host_assigned, host_assigned_2, host_fee_final, host_payment_status, meet_up_location, whatsapp_group_link, venue_route')
+    .select('id, event_date, night_slug, night_name, is_open, capacity, van_count, big_vans, van2_state, operation_verdict, host_assigned, host_assigned_2, extra_hosts, host_fee_final, host_payment_status, meet_up_location, whatsapp_group_link, venue_route')
     .eq('product_id', pid).gte('event_date', from).lte('event_date', to)
   if (error) throw error
   const nights = ((nightsRaw ?? []) as any[]).filter((n) => !isCancelledEvent(n))
@@ -61,7 +62,7 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
     const checks = await nightChecklist(db, n, v?.status ?? null).catch(() => [])
     tonight.push({
       eventId: n.id, nightName: n.night_name, isOpen: n.is_open, verdict: n.operation_verdict,
-      guests: r?.guestsBooked ?? v?.taken ?? 0, checkedIn: r?.guestsCheckedIn ?? 0, host: [n.host_assigned, n.host_assigned_2].filter(Boolean).join(' & ') || null,
+      guests: r?.guestsBooked ?? v?.taken ?? 0, checkedIn: r?.guestsCheckedIn ?? 0, host: hostLabel(n),
       meetUp: n.meet_up_location, whatsapp: n.whatsapp_group_link, vans: v?.status ?? null,
       advice: v?.advice?.text ?? null, checklist: checks, checklistLeft: checks.filter((c) => !c.ok).length,
     })
@@ -71,9 +72,10 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   // 🔴 Tonight: decisions (from 6 PM) and incidents.
   for (const t of tonight) {
     if (!t.guests) continue
-    const short = t.vans ? !t.vans.van1.ok : t.guests < 5
+    const short = t.vans ? !t.vans.vans[0].ok : t.guests < 5
     if (afterSix && short) todo.push({ id: `go-${t.eventId}`, level: 'red', title: `Tonight: decide if ${t.nightName} runs`, detail: `${t.guests} guest(s) — needs 5`, href: tonightHref(t.eventId), action: 'Decide' })
-    if (afterSix && t.vans?.van2 && t.vans.van2.guests > 0 && t.vans.van2.state === 'open') todo.push({ id: `van2-${t.eventId}`, level: 'red', title: `Tonight: decide Van 2`, detail: `${t.vans.van2.guests}/10 — needs ${t.vans.van2.min}`, href: tonightHref(t.eventId), action: 'Decide' })
+    const nv = t.vans?.newest
+    if (afterSix && nv && nv.guests > 0 && nv.state === 'open') todo.push({ id: `van2-${t.eventId}`, level: 'red', title: `Tonight: decide Van ${nv.n}`, detail: `${nv.guests}/${nv.seats} — needs ${nv.min}`, href: tonightHref(t.eventId), action: 'Decide' })
     // 8 PM deadline: host, meet-up, guest group, venues told.
     if (afterSix && t.isOpen && t.checklistLeft) todo.push({ id: `check-${t.eventId}`, level: 'red', title: `Tonight: ${t.checklistLeft} thing${t.checklistLeft === 1 ? '' : 's'} left before 8 PM`, detail: t.checklist.filter((c) => !c.ok).map((c) => c.label).join(' · '), href: tonightHref(t.eventId), action: 'Finish' })
   }
@@ -120,7 +122,7 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
     const ex = ((hexp ?? []) as any[]).filter((e) => e.event_id === n.id)
     const pending = ex.filter((e) => e.status === 'pending').length
     const nightLabel = `${n.night_name}, ${dateLabel(n.event_date)}`
-    if (pending) todo.push({ id: `exp-${n.id}`, level: 'yellow', title: `${pending} host expense${pending === 1 ? '' : 's'} to approve`, detail: `${nightLabel}${n.host_assigned ? ` (${[n.host_assigned, n.host_assigned_2].filter(Boolean).join(' & ')})` : ''}`, href: `/dashboard/reports/${n.id}`, action: 'Review' })
+    if (pending) todo.push({ id: `exp-${n.id}`, level: 'yellow', title: `${pending} host expense${pending === 1 ? '' : 's'} to approve`, detail: `${nightLabel}${n.host_assigned ? ` (${hostLabel(n)})` : ''}`, href: `/dashboard/reports/${n.id}`, action: 'Review' })
     // Each host's own report, fee and payment (up to two hosts per night).
     for (const rep of ((hrep ?? []) as any[]).filter((r) => r.event_id === n.id)) {
       const own = ex.filter((e) => e.host_user_id === rep.host_user_id)
@@ -136,11 +138,11 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   }
   // Nights of the last 3 days with guests but no venue guest counts (to settle with venues).
   try {
-    const past = recent.filter((n) => n.event_date < today && n.event_date >= addDaysISO(today, -3) && (n.host_assigned || n.host_assigned_2) && (opsById.get(n.id)?.guestsBooked ?? 0) > 0 && !isCancelledEvent(n))
+    const past = recent.filter((n) => n.event_date < today && n.event_date >= addDaysISO(today, -3) && nightHosts(n).length > 0 && (opsById.get(n.id)?.guestsBooked ?? 0) > 0 && !isCancelledEvent(n))
     if (past.length) {
       const { data: vcs } = await db.from('venue_counts').select('event_id').in('event_id', past.map((n) => n.id))
       const counted = new Set(((vcs ?? []) as any[]).map((v) => v.event_id))
-      for (const n of past.filter((x) => !counted.has(x.id))) todo.push({ id: `vc-${n.id}`, level: 'yellow', title: 'No guest counts at the venues', detail: `${n.night_name}, ${dateLabel(n.event_date)} — ask ${[n.host_assigned, n.host_assigned_2].filter(Boolean).join(' & ')} before settling`, href: `/dashboard/reports/${n.id}`, action: 'Open' })
+      for (const n of past.filter((x) => !counted.has(x.id))) todo.push({ id: `vc-${n.id}`, level: 'yellow', title: 'No guest counts at the venues', detail: `${n.night_name}, ${dateLabel(n.event_date)} — ask ${hostLabel(n)} before settling`, href: `/dashboard/reports/${n.id}`, action: 'Open' })
     }
   } catch { /* table not on this database yet */ }
 
@@ -197,7 +199,7 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
     const r = opsById.get(n.id)
     return {
       eventId: n.id, date: n.event_date, nightName: n.night_name, isOpen: n.is_open, guests: r?.guestsBooked ?? 0, capacity: n.capacity,
-      vans: n.van_count ?? null, host: [n.host_assigned, n.host_assigned_2].filter(Boolean).join(' & ') || null, meetUp: !!n.meet_up_location, whatsapp: !!n.whatsapp_group_link,
+      vans: n.van_count ?? null, host: hostLabel(n), meetUp: !!n.meet_up_location, whatsapp: !!n.whatsapp_group_link,
     }
   })
 

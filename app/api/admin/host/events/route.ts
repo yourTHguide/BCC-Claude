@@ -50,18 +50,18 @@ export async function GET(req: NextRequest) {
   // ?mine=1 lets an owner/admin see exactly what a host sees: only the
   // nights they're assigned to themselves (e.g. Guide hosting tonight).
   const mine = new URL(req.url).searchParams.get('mine') === '1'
-  // A host may be the night's host or its second host (Van 2).
+  // A host may be the night's host or the host of Van 2, 3, 4 or 5.
   let data: any[] | null = null
   let error: any = null
   if (auth.admin.role === 'staff' || mine) {
     const name = auth.admin.displayName ?? '__none__'
     const base = () => supabase.from('event_dates')
-      .select('id, event_date, night_name, night_slug, is_open, host_assigned, host_assigned_2, operation_verdict')
+      .select('id, event_date, night_name, night_slug, is_open, host_assigned, host_assigned_2, extra_hosts, operation_verdict')
       .gte('event_date', from).order('event_date', { ascending: true })
-    const [a, b] = await Promise.all([base().eq('host_assigned', name), base().eq('host_assigned_2', name)])
-    error = a.error || b.error
+    const [a, b, c] = await Promise.all([base().eq('host_assigned', name), base().eq('host_assigned_2', name), base().contains('extra_hosts', [name])])
+    error = a.error || b.error || c.error
     const seen = new Set<string>()
-    data = [...(a.data ?? []), ...(b.data ?? [])].filter((e: any) => !seen.has(e.id) && !!seen.add(e.id)).sort((x: any, y: any) => x.event_date.localeCompare(y.event_date))
+    data = [...(a.data ?? []), ...(b.data ?? []), ...(c.data ?? [])].filter((e: any) => !seen.has(e.id) && !!seen.add(e.id)).sort((x: any, y: any) => x.event_date.localeCompare(y.event_date))
   } else {
     const r = await query
     data = r.data

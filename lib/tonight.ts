@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysISO } from '@/lib/dates'
 import { bangkokNow } from '@/lib/bookingAvailability'
-import { loadVanNight } from '@/lib/vanData'
+import { allVanParties, loadVanNight } from '@/lib/vanData'
+import type { VanStatus } from '@/lib/vans'
+import { hostLabel, nightHosts, vanHost, type NightHostCols } from '@/lib/nightHosts'
 import { routeStops } from '@/lib/hostReports'
 
 // Tonight page (ops Phase 3, owner decisions 8 Dec 2026): everything for the
@@ -38,12 +40,15 @@ export function venueMessage(o: { venue: string; nightName: string; dateLabel: s
 }
 
 /** What's still missing for the 8 PM deadline. */
-export function checklist(n: { host_assigned?: string | null; host_assigned_2?: string | null; meet_up_location?: string | null; whatsapp_group_link?: string | null },
-  needsVan2Host: boolean, venues: { venue: string; sentAt: string | null }[]): ChecklistItem[] {
+export function checklist(n: NightHostCols & { meet_up_location?: string | null; whatsapp_group_link?: string | null },
+  vansNeedingHost: number[], venues: { venue: string; sentAt: string | null }[]): ChecklistItem[] {
   const items: ChecklistItem[] = [
     { key: 'host', label: 'Host assigned', ok: !!n.host_assigned?.trim(), detail: n.host_assigned ?? undefined },
   ]
-  if (needsVan2Host) items.push({ key: 'host2', label: 'Van 2 host assigned', ok: !!n.host_assigned_2?.trim(), detail: n.host_assigned_2 ?? undefined })
+  for (const van of vansNeedingHost) {
+    const h = vanHost(n, van)
+    items.push({ key: `host${van}`, label: `Van ${van} host assigned`, ok: !!h, detail: h ?? undefined })
+  }
   items.push(
     { key: 'meetup', label: 'Meet-up point set', ok: !!n.meet_up_location?.trim(), detail: n.meet_up_location ?? undefined },
     { key: 'whatsapp', label: 'Guest WhatsApp group live', ok: !!n.whatsapp_group_link?.trim() },
@@ -106,11 +111,11 @@ async function noShowRates(db: SupabaseClient, today: string) {
 async function usualCost(db: SupabaseClient, today: string) {
   const from = addDaysISO(today, -HISTORY_DAYS)
   const [{ data: fees }, { data: ex }] = await Promise.all([
-    db.from('event_dates').select('id, host_fee_final, host_assigned_2').gte('event_date', from).lt('event_date', today).gt('host_fee_final', 0),
+    db.from('event_dates').select('id, host_fee_final, host_assigned, host_assigned_2, extra_hosts').gte('event_date', from).lt('event_date', today).gt('host_fee_final', 0),
     db.from('expenses').select('event_date, night_slug, category, amount').gte('event_date', from).lt('event_date', today),
   ])
   const f = (fees ?? []) as any[]
-  const perHost = f.length ? f.reduce((s, n) => s + Number(n.host_fee_final) / (n.host_assigned_2 ? 2 : 1), 0) / f.length : null
+  const perHost = f.length ? f.reduce((s, n) => s + Number(n.host_fee_final) / (nightHosts(n).length || 1), 0) / f.length : null
   const other = ((ex ?? []) as any[]).filter((e) => e.category !== 'host_pay')
   const nights = new Set(other.map((e) => `${e.event_date}|${e.night_slug}`)).size
   const otherPerNight = nights ? other.reduce((s, e) => s + Number(e.amount ?? 0), 0) / nights : null
@@ -118,13 +123,17 @@ async function usualCost(db: SupabaseClient, today: string) {
 }
 
 /** The 8 PM checklist alone (Mission Control, emails): no money or history reads. */
-export async function nightChecklist(db: SupabaseClient, n: { id: string; host_assigned?: string | null; host_assigned_2?: string | null; meet_up_location?: string | null; whatsapp_group_link?: string | null; venue_route?: any },
-  vans: { van2: { guests: number; state: string } | null } | null) {
+export async function nightChecklist(db: SupabaseClient, n: NightHostCols & { id: string; meet_up_location?: string | null; whatsapp_group_link?: string | null; venue_route?: any },
+  vans: VanStatus | null) {
   const stops = routeStops(n.venue_route)
   const { data } = await db.from('venue_notices').select('venue_key, sent_at').eq('event_id', n.id)
   const sent = new Map(((data ?? []) as any[]).map((x) => [x.venue_key, x.sent_at]))
-  const needsVan2Host = !!vans?.van2 && vans.van2.guests > 0 && vans.van2.state !== 'closed'
-  return checklist(n, needsVan2Host, stops.map((s) => ({ venue: s.venue, sentAt: sent.get(s.key) ?? null })))
+  return checklist(n, vansNeedingHost(vans), stops.map((s) => ({ venue: s.venue, sentAt: sent.get(s.key) ?? null })))
+}
+
+/** Vans 2–5 that will run with guests, so each needs its own host. */
+export function vansNeedingHost(vans: VanStatus | null): number[] {
+  return (vans?.vans ?? []).filter((v) => v.n >= 2 && v.guests > 0 && v.state !== 'closed').map((v) => v.n)
 }
 
 export async function loadTonight(db: SupabaseClient, eventId: string, now = new Date()) {
@@ -132,7 +141,7 @@ export async function loadTonight(db: SupabaseClient, eventId: string, now = new
   const v = await loadVanNight(db, eventId)
   if (!v) return null
   const { data: ev, error } = await db.from('event_dates')
-    .select('id, event_date, night_slug, night_name, is_open, operation_verdict, host_assigned, host_assigned_2, host_fee_final, meet_up_location, whatsapp_group_link, venue_route, van_count, van2_state')
+    .select('id, event_date, night_slug, night_name, is_open, operation_verdict, host_assigned, host_assigned_2, extra_hosts, host_fee_final, meet_up_location, whatsapp_group_link, venue_route, van_count, van2_state')
     .eq('id', eventId).maybeSingle()
   if (error) throw error
   const n = ev as any
@@ -166,8 +175,8 @@ export async function loadTonight(db: SupabaseClient, eventId: string, now = new
   const otaNet = otaLines.reduce((s, l) => s + l.net, 0)
 
   const usual = await usualCost(db, today)
-  const vanCount = n.van_count ?? 1
-  const hosts = vanCount >= 2 && n.van2_state !== 'closed' ? 2 : 1
+  // One host per van that runs (a closed newest van needs none).
+  const hosts = v.vanCount - (v.status.newest?.state === 'closed' ? 1 : 0)
   const hostCost = n.host_fee_final != null && n.host_fee_final > 0 ? { amount: Number(n.host_fee_final), estimated: false } : { amount: round((usual.perHost ?? 0) * hosts), estimated: true }
   const booked = ((exp ?? []) as any[]).filter((e) => e.category !== 'host_pay')
   const otherCost = booked.length ? { amount: booked.reduce((s, e) => s + Number(e.amount ?? 0), 0), estimated: false } : { amount: round(usual.otherPerNight ?? 0), estimated: true }
@@ -175,8 +184,8 @@ export async function loadTonight(db: SupabaseClient, eventId: string, now = new
   const cost = hostCost.amount + otherCost.amount
 
   // Group quality.
-  const parties = v.split.van1.length + v.split.van2.length + v.split.over.length
-  const all = [...v.split.van1, ...v.split.van2, ...v.split.over]
+  const all = allVanParties(v)
+  const parties = all.length
   const solos = all.filter((p) => p.quantity === 1).length
   const noShow = await noShowRates(db, today)
   const sources = Array.from(new Set(all.map((p: any) => p.source || 'website')))
@@ -191,15 +200,14 @@ export async function loadTonight(db: SupabaseClient, eventId: string, now = new
   ])
   const chanBy = new Map(((chans ?? []) as any[]).map((c) => [c.venue, c.channel as Channel]))
   const sentBy = new Map(((notices ?? []) as any[]).map((x) => [x.venue_key, x]))
-  const host = [n.host_assigned, n.host_assigned_2].filter(Boolean).join(' & ') || null
+  const host = hostLabel(n)
   const dateLabel = new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
   const venues: VenueNotice[] = stops.map((s, i) => {
     const channel = chanBy.get(s.venue) ?? 'whatsapp'
     const message = venueMessage({ venue: s.venue, nightName: n.night_name, dateLabel, guests: v.taken, stop: i + 1, stops: stops.length, host })
     return { key: s.key, venue: s.venue, channel, sentAt: sentBy.get(s.key)?.sent_at ?? null, message, shareUrl: shareUrl(channel, message) }
   })
-  const needsVan2Host = !!v.status?.van2 && v.status.van2.guests > 0 && v.status.van2.state !== 'closed'
-  const items = checklist(n, needsVan2Host, venues)
+  const items = checklist(n, vansNeedingHost(v.status), venues)
 
   return {
     today, night: { id: n.id, date, nightName: n.night_name, isOpen: n.is_open, verdict: n.operation_verdict, host, meetUp: n.meet_up_location, whatsapp: n.whatsapp_group_link },

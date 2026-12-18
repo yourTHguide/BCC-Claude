@@ -13,7 +13,7 @@ delete process.env.BOKUN_AUTO_OPEN_MIN_GUESTS
 delete process.env.VERCEL_ENV
 
 const { runBokunSync } = await import('../lib/bokun/sync.ts')
-const { vanAdvice, vanStatus, splitVans } = await import('../lib/vans.ts')
+const { vanAdvice, vanStatus, splitVans, vanSeats } = await import('../lib/vans.ts')
 const vansRoute = await import('../app/api/admin/vans/[eventId]/route.ts')
 
 // "Now": Wed 24 Feb 2027, noon Bangkok. Fri 5 Mar is in the future.
@@ -142,16 +142,16 @@ test('live: Van 2 is not opened when the owner closed it or chose one bigger van
 
 // ── 7 PM advice ───────────────────────────────────────────────────────
 const parties = (...q: number[]) => q.map((quantity, i) => ({ id: `p${i}`, table: 'bookings' as const, quantity, createdAt: `2027-01-0${i + 1}` }))
-const advise = (vans: number, state: 'open' | 'running' | 'closed', q: number[], van1Seats = 10) => vanAdvice(vanStatus(splitVans(parties(...q), vans, van1Seats), vans, state, van1Seats))
+const advise = (vans: number, state: 'open' | 'running' | 'closed', q: number[], big = 0) => vanAdvice(vanStatus(splitVans(parties(...q), vanSeats(vans, big)), vanSeats(vans, big), state))
 
 test('7 PM advice: Van 2 needs 4; 11–12 with Van 2 short → one bigger van; 13+ → owner’s call; under 5 → owner’s call', () => {
   assert.equal(advise(1, 'open', [2, 1]).kind, 'under_min')
-  assert.equal(advise(1, 'open', [4, 4]).kind, 'run_one')
-  assert.equal(advise(2, 'open', [4, 4, 2, 4]).kind, 'run_two', 'Van 2 has 4')
-  assert.equal(advise(2, 'open', [5, 5, 2]).kind, 'bigger_van', '12 guests, Van 2 has 2')
-  assert.equal(advise(2, 'open', [5, 5, 1]).kind, 'bigger_van', '11 guests')
+  assert.equal(advise(1, 'open', [4, 4]).kind, 'run')
+  assert.equal(advise(2, 'open', [4, 4, 2, 4]).kind, 'run', 'Van 2 has 4')
+  assert.equal(advise(2, 'open', [5, 5, 2]).kind, 'bigger_vans', '12 guests, Van 2 has 2')
+  assert.equal(advise(2, 'open', [5, 5, 1]).kind, 'bigger_vans', '11 guests')
   assert.equal(advise(2, 'open', [5, 5, 3]).kind, 'owner_call', '13 guests, Van 2 has 3')
-  assert.equal(advise(1, 'closed', [5, 5, 2], 12).kind, 'run_one', 'already one bigger van')
+  assert.equal(advise(1, 'closed', [5, 5, 2], 1).kind, 'run', 'already one bigger van')
 })
 
 test('owner taps "Run with one bigger van": 1 van, 12 seats, Van 2 closed; refused over 12', async () => {
@@ -163,11 +163,11 @@ test('owner taps "Run with one bigger van": 1 van, 12 seats, Van 2 closed; refus
     return { status: res.status, json: await res.json() }
   }
   const get = async () => (await vansRoute.GET(new NextRequest('http://localhost/x'), { params: { eventId: 'n-fri' } })).json()
-  assert.equal((await get()).advice.kind, 'bigger_van')
+  assert.equal((await get()).advice.kind, 'bigger_vans')
   assert.equal((await post({ action: 'bigger_van' })).status, 200)
-  assert.deepEqual([fri().van_count, fri().capacity, fri().van2_state], [1, 12, 'closed'])
+  assert.deepEqual([fri().van_count, fri().big_vans, fri().capacity, fri().van2_state], [1, 1, 12, 'closed'])
   const after = await get()
-  assert.deepEqual([after.status.van1.guests, after.status.van1.seats, after.split.over.length, after.advice.kind], [12, 12, 0, 'run_one'])
+  assert.deepEqual([after.status.vans[0].guests, after.status.vans[0].seats, after.split.over.length, after.advice.kind], [12, 12, 0, 'run'])
   db.insertRow('bookings', { id: 'w3', event_date: FRI, night_slug: 'tgif', status: 'confirmed', quantity: 1, created_at: '2027-02-03T00:00:00Z' })
   assert.equal((await post({ action: 'bigger_van' })).status, 409)
 })

@@ -15,10 +15,10 @@ const KEYS = ['venue1', 'venue2', 'venue3', 'venue4']
 
 async function load(id: string, admin: any) {
   const db = getServiceSupabase()
-  const { data: ev } = await db.from('event_dates').select('id, event_date, host_assigned, host_assigned_2, venue_route').eq('id', id).maybeSingle()
+  const { data: ev } = await db.from('event_dates').select('id, event_date, host_assigned, host_assigned_2, extra_hosts, venue_route').eq('id', id).maybeSingle()
   const e = ev as any
   if (!e) return { res: NextResponse.json({ error: 'Event not found' }, { status: 404 }) }
-  if (!canWorkNight(admin, e.host_assigned, e.host_assigned_2)) return { res: NextResponse.json({ error: 'Not your assigned event' }, { status: 403 }) }
+  if (!canWorkNight(admin, e.host_assigned, e.host_assigned_2, e.extra_hosts)) return { res: NextResponse.json({ error: 'Not your assigned event' }, { status: 403 }) }
   return { db, e, open: e.event_date <= bangkokToday() }
 }
 

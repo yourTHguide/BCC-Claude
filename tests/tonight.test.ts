@@ -70,12 +70,12 @@ test('money: website paid + OTA estimated from past payouts per platform; costs 
 
 test('checklist: host, Van 2 host only when Van 2 runs, meet-up, guest group, every venue told', () => {
   const venues = [{ venue: 'Sing Sing', sentAt: null }, { venue: 'Havana', sentAt: '2026-12-09T12:00:00Z' }]
-  let c = checklist({ host_assigned: 'Ice', meet_up_location: 'DOTF', whatsapp_group_link: null }, false, venues)
+  let c = checklist({ host_assigned: 'Ice', meet_up_location: 'DOTF', whatsapp_group_link: null }, [], venues)
   assert.deepEqual(c.map((i) => [i.key, i.ok]), [['host', true], ['meetup', true], ['whatsapp', false], ['venues', false]])
   assert.match(c.find((i) => i.key === 'venues')!.detail!, /1 of 2 still to tell: Sing Sing/)
-  c = checklist({ host_assigned: 'Ice', host_assigned_2: null, meet_up_location: 'DOTF', whatsapp_group_link: 'x' }, true, [{ venue: 'Havana', sentAt: 'x' }])
+  c = checklist({ host_assigned: 'Ice', host_assigned_2: null, meet_up_location: 'DOTF', whatsapp_group_link: 'x' }, [2], [{ venue: 'Havana', sentAt: 'x' }])
   assert.deepEqual(c.filter((i) => !i.ok).map((i) => i.key), ['host2'])
-  assert.equal(checklist({ host_assigned: 'Ice', meet_up_location: 'x', whatsapp_group_link: 'x' }, false, []).find((i) => i.key === 'venues')!.ok, false, 'no route is not done')
+  assert.equal(checklist({ host_assigned: 'Ice', meet_up_location: 'x', whatsapp_group_link: 'x' }, [], []).find((i) => i.key === 'venues')!.ok, false, 'no route is not done')
 })
 
 test('venue messages: WhatsApp by default, LINE once chosen; mark told / undo; only route venues', async () => {
