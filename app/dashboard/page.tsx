@@ -14,6 +14,7 @@ import AddNightPanel, { OnSaleToggle } from './AddNightPanel'
 import VanPanel from './VanPanel'
 import MissionControl from './MissionControl'
 import type { DoorGuest } from '@/lib/doorList'
+import type { GuestContact } from '@/lib/guestContact'
 
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
 const DAY_LABELS = ['Mo','Tu','We','Th','Fr','Sa','Su']
@@ -88,6 +89,7 @@ interface Booking {
   notes?: string | null
   // Named guests (Single Meet Club); empty for bookings without them.
   booking_attendees?: { full_name: string; position: number }[]
+  contact?: GuestContact
 }
 
 // "1. Ana, 2. Ben" — only for bookings with more than one named guest.
@@ -105,6 +107,37 @@ interface OTABooking {
   total_paid: number
   attendance_status: string
   meetup_sent_at?: string | null
+  booking_ref?: string | null
+  contact?: GuestContact
+}
+
+// WhatsApp, email and online check-in for one booking (Bookings tab).
+function ContactLine({ c }: { c?: GuestContact }) {
+  const wa = c?.whatsapp ? c.whatsapp.replace(/[^0-9]/g, '') : ''
+  const link = { color:'rgba(255,255,255,0.8)', textDecoration:'none' }
+  const when = c?.checkin ? new Date(c.checkin.at).toLocaleDateString('en-GB', { day:'numeric', month:'short' }) : ''
+  return (
+    <div style={{ marginTop:'4px', display:'grid', gap:'3px', fontSize:'12px', minWidth:0 }}>
+      <div style={{ display:'flex', gap:'6px', flexWrap:'wrap', alignItems:'center' }}>
+        <span style={{ color:'rgba(255,255,255,0.45)', width:'64px' }}>WhatsApp</span>
+        {wa ? <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer" style={link}>{c!.whatsapp}</a> : <span style={{ color:'rgba(255,255,255,0.3)' }}>—</span>}
+      </div>
+      <div style={{ display:'flex', gap:'6px', alignItems:'center', minWidth:0 }}>
+        <span style={{ color:'rgba(255,255,255,0.45)', width:'64px', flexShrink:0 }}>Email</span>
+        {c?.email ? <a href={`mailto:${c.email}`} style={{ ...link, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{c.email}</a> : <span style={{ color:'rgba(255,255,255,0.3)' }}>—</span>}
+      </div>
+      <div>
+        {c?.checkin
+          ? <span title={c.checkin.name ? `Checked in as ${c.checkin.name}` : undefined} style={{ display:'inline-block', padding:'2px 8px', borderRadius:'999px', fontSize:'11px', fontWeight:600, background:'rgba(34,197,94,0.14)', color:'#4ade80' }}>✓ Checked in online · {when}</span>
+          : <span style={{ display:'inline-block', padding:'2px 8px', borderRadius:'999px', fontSize:'11px', background:'rgba(255,255,255,0.06)', color:'rgba(255,255,255,0.5)' }}>Not checked in online yet</span>}
+      </div>
+    </div>
+  )
+}
+
+function CheckinCount({ rows }: { rows: { contact?: GuestContact }[] }) {
+  const done = rows.filter(r => r.contact?.checkin).length
+  return <p style={{ fontSize:'12px', color: done === rows.length ? '#4ade80' : 'rgba(255,255,255,0.55)', margin:'0 0 12px' }}>Online check-in: {done} of {rows.length} booking{rows.length === 1 ? '' : 's'}</p>
 }
 
 interface Expense {
@@ -781,7 +814,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
             const on = tab === k
             const badge = k === 'plan' && checklistLeft ? String(checklistLeft) : ''
             return (
-              <button key={k} type="button" role="tab" aria-selected={on} onClick={() => setTab(k)}
+              <button key={k} type="button" role="tab" aria-selected={on} onClick={() => { setTab(k); if (k === 'bookings' && tab !== 'bookings') loadDetail() }}
                 style={{ height:'36px', border:0, borderRadius:'8px', fontSize:'13px', fontWeight:600, cursor:'pointer', fontFamily:'Inter, sans-serif', background: on ? '#EA003A' : 'transparent', color: on ? '#fff' : 'rgba(255,255,255,0.75)' }}>
                 {label}{badge && <span style={{ marginLeft:'4px', fontSize:'11px', color: on ? '#fff' : '#FCD34D' }}>{badge}</span>}
               </button>
@@ -957,16 +990,18 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
           {bookingSource === 'web' && (<>
           {/* Website bookings */}
           <div style={{ ...S.card, marginBottom:'16px' }}>
+            {bookings.length > 0 && <CheckinCount rows={bookings} />}
             {bookings.length === 0 && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No website bookings yet.</p>}
             {bookings.map(b => (
               <div key={b.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'12px', marginBottom:'12px' }}>
-                <div style={{ display:'flex', justifyContent:'space-between' }}>
-                  <div>
+                <div style={{ display:'flex', justifyContent:'space-between', gap:'8px' }}>
+                  <div style={{ minWidth:0 }}>
                     <p style={{ fontWeight:600, fontSize:'14px', color:'#fff' }}>{b.guest_name||b.guest_email}</p>
                     <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>
-                      {b.guest_email} · {b.guest_phone} · {b.quantity} ticket{b.quantity>1?'s':''}
+                      {b.quantity} ticket{b.quantity>1?'s':''}
                       {b.promo_code && ` · ${b.promo_code}`}
                     </p>
+                    <ContactLine c={b.contact ?? { whatsapp: b.guest_whatsapp || b.guest_phone || null, email: b.guest_email || null, checkin: null }}/>
                     {attendeeLine(b) && <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.6)', marginTop:'2px' }}>Guests: {attendeeLine(b)}</p>}
                   </div>
                   <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
@@ -1026,12 +1061,14 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
                 </div>
               </div>
             )}
+            {otaBookings.length > 0 && <CheckinCount rows={otaBookings} />}
             {otaBookings.length===0 && !addingOTA && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No OTA or direct bookings added.</p>}
             {otaBookings.map(b => (
-              <div key={b.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px', borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'10px', marginBottom:'10px' }}>
-                <div>
+              <div key={b.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:'8px', borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'10px', marginBottom:'10px' }}>
+                <div style={{ minWidth:0 }}>
                   <p style={{ fontWeight:600, fontSize:'13px', color:'#fff' }}>{b.guest_name||'Guest'}</p>
-                  <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>{b.source} · {b.quantity} ticket{b.quantity>1?'s':''}</p>
+                  <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>{b.source} · {b.quantity} ticket{b.quantity>1?'s':''}{b.booking_ref ? ` · ${b.booking_ref}` : ''}</p>
+                  <ContactLine c={b.contact ?? { whatsapp: null, email: b.guest_email || null, checkin: null }}/>
                 </div>
                 <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
                   <p style={{ fontWeight:600, fontSize:'13px', color:'#fff', margin:0 }}>฿{(b.total_paid||0).toLocaleString()}</p>

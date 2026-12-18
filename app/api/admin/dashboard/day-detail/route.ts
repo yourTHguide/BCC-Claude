@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
+import { attachContacts } from '@/lib/guestContact'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,6 +31,9 @@ export async function GET(req: NextRequest) {
     console.error('admin/dashboard/day-detail: query error:', b.error || o.error || e.error)
     return NextResponse.json({ error: 'Failed to load day detail' }, { status: 500 })
   }
+
+  // WhatsApp + email per booking, and what the guest left at online check-in.
+  await attachContacts(supabase, b.data ?? [], o.data ?? [])
 
   return NextResponse.json({
     bookings: b.data ?? [],
