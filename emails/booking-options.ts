@@ -28,7 +28,7 @@ export interface OptionsEmailInput {
 
 const REASON: Record<OptionsReason, string> = {
   night_short: 'Not enough guests booked for this night to run it, so we can’t go ahead.',
-  van2_short: 'Van 2 didn’t reach the 4 guests it needs, so it won’t run. Van 1 is going ahead, but it’s full.',
+  van2_short: 'Your van didn’t reach the 4 guests it needs, so it won’t run. The other van(s) are going ahead, but they’re full.',
   date_proposal: 'We need to move this night.',
 }
 

@@ -7,7 +7,7 @@ import { formatEventDateLong } from '@/lib/dates'
 import { cancelBooking, rescheduleBooking } from '@/lib/bookingActions'
 import { generateOptionsEmail, optionsEmailSubject, type OptionsEmailKind, type OptionsReason } from '@/emails/booking-options'
 import { creditExpiry, ensureGuest, logActivity } from '@/lib/guests'
-import { loadVanNight } from '@/lib/vanData'
+import { allVanParties, loadVanNight, newestVanParties } from '@/lib/vanData'
 import { BCC_PRODUCT_SLUG, bangkokNow, isCancelledEvent } from '@/lib/bookingAvailability'
 import { loadBccInstancesByIds } from '@/lib/waitlist/bccInstances'
 import { otaNightName, otaNightSlug, isOtaNight } from '@/lib/ota-import/nights'
@@ -85,11 +85,12 @@ async function emailOption(db: SupabaseClient, kind: OptionsEmailKind, opt: any,
   return error ? 'failed' : 'sent'
 }
 
-// Send options to the website guests of a night (whole night) or of van 2.
+// Send options to the website guests of a night (whole night) or of its newest
+// van ('van2_short' covers any extra van that is short).
 export async function sendOptions(db: SupabaseClient, eventId: string, reason: OptionsReason) {
   const d = await loadVanNight(db, eventId)
   if (!d) throw new Error('Night not found')
-  const parties = reason === 'van2_short' ? [...d.split.van2, ...d.split.over] : [...d.split.van1, ...d.split.van2, ...d.split.over]
+  const parties = reason === 'van2_short' ? newestVanParties(d) : allVanParties(d)
   const webIds = parties.filter((p) => p.table === 'bookings').map((p) => p.id)
   const ota = parties.filter((p) => p.table === 'ota_bookings').map((p) => ({ id: p.id, name: p.name, source: p.source, quantity: p.quantity }))
   const sent: string[] = []
@@ -143,12 +144,12 @@ export async function proposeDate(db: SupabaseClient, input: { bookingId: string
   return { status: 200, ok: true, email: mail, link: optionLink((row as any).token) }
 }
 
-// The same new night proposed to every website guest of a night (or van 2).
+// The same new night proposed to every website guest of a night (or its newest van).
 export async function proposeDateToNight(db: SupabaseClient, eventId: string, scope: 'night' | 'van2', targetEventId: string, message?: string | null) {
   const d = await loadVanNight(db, eventId)
   if (!d) throw new Error('Night not found')
   if (targetEventId === d.event.id) return { status: 400, error: 'Pick a different night to propose.' }
-  const parties = scope === 'van2' ? [...d.split.van2, ...d.split.over] : [...d.split.van1, ...d.split.van2, ...d.split.over]
+  const parties = scope === 'van2' ? newestVanParties(d) : allVanParties(d)
   const ota = parties.filter((p) => p.table === 'ota_bookings').map((p) => ({ id: p.id, name: p.name, source: p.source, quantity: p.quantity }))
   const sent: string[] = [], failed: string[] = [], skipped: string[] = []
   const { data: rows } = await db.from('bookings').select('id, guest_name').in('id', parties.filter((p) => p.table === 'bookings').map((p) => p.id))

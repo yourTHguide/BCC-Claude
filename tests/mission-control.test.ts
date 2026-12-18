@@ -62,7 +62,7 @@ test('to do: tonight short (after 6 PM), host expense, report in, guest choice â
 
 test('tonight card, next 7 nights readiness, numbers', async () => {
   const d = await buildMissionControl(db as any, NOW)
-  assert.deepEqual([d.tonight[0].nightName, d.tonight[0].guests, d.tonight[0].vans.van1.guests, d.tonight[0].host], ['TGIF Bangkok', 3, 3, null])
+  assert.deepEqual([d.tonight[0].nightName, d.tonight[0].guests, d.tonight[0].vans.vans[0].guests, d.tonight[0].host], ['TGIF Bangkok', 3, 3, null])
   assert.deepEqual(d.next7.map((x: any) => [x.nightName, x.guests, x.host, x.meetUp, x.whatsapp]), [['Signature Night', 4, 'Ice', true, false]])
   assert.equal(d.numbers.next30.sold, 4)
   assert.ok(d.todo.some((t) => t.id === 'weekends'), 'no weekends 6 months ahead â†’ reminder')

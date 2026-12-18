@@ -4,6 +4,7 @@ import { getServiceSupabase } from '@/lib/supabase'
 import { BCC_PRODUCT_SLUG } from '@/lib/bookingAvailability'
 import { resolveNightType } from '@/lib/bccNights'
 import { bangkokToday } from '@/lib/dates'
+import { MAX_VANS } from '@/lib/vans'
 
 export const dynamic = 'force-dynamic'
 
@@ -99,8 +100,8 @@ export async function POST(req: NextRequest) {
       schedule_id: null,
       is_open: body.isOpen === true,
       capacity,
-      // Every Club Crawl night runs vans: 10 seats = 1 van, more = 2 vans.
-      van_count: capacity > 10 ? 2 : 1,
+      // Every Club Crawl night runs vans: 10 seats a van, up to 5 (50 seats).
+      van_count: Math.min(MAX_VANS, Math.max(1, Math.ceil(capacity / 10))),
       price_override: price === product.default_price ? null : price,
       start_time_override: time === defaultTime ? null : `${time}:00`,
     })

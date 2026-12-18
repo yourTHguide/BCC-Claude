@@ -12,7 +12,7 @@ process.env.ADMIN_NOTIFY_EMAIL = 'owner@example.test'
 process.env.OPS_CRON_SECRET = 'v'.repeat(32)
 globalThis.fetch = (async () => { throw new Error('network is blocked in this test') }) as typeof fetch
 
-const { splitVans, vanStatus, capacityFor, vanMessage } = await import('../lib/vans.ts')
+const { splitVans, vanStatus, capacityFor, vanMessage, vanAdvice, vanSeats, biggerVansPlan } = await import('../lib/vans.ts')
 const vans = await import('../app/api/admin/vans/[eventId]/route.ts')
 const reminders = await import('../app/api/cron/van-reminders/route.ts')
 const events = await import('../app/api/events/route.ts')
@@ -21,19 +21,20 @@ const checkout = await import('../app/api/create-checkout/route.ts')
 const P = (id: string, quantity: number, createdAt: string) => ({ id, table: 'bookings' as const, quantity, createdAt })
 
 test('split: booking order, groups never split, a group that does not fit van 1 goes to van 2', () => {
-  const s = splitVans([P('a', 4, '1'), P('b', 5, '2'), P('c', 3, '3'), P('d', 1, '4'), P('e', 2, '5')], 2)
-  assert.deepEqual([s.van1.map((p) => p.id), s.van1Guests], [['a', 'b', 'd'], 10])
-  assert.deepEqual([s.van2.map((p) => p.id), s.van2Guests], [['c', 'e'], 5])
-  const one = splitVans([P('a', 8, '1'), P('b', 4, '2')], 1)
-  assert.deepEqual([one.van1Guests, one.over.map((p) => p.id)], [8, ['b']])
-  const st = vanStatus(s, 2, 'open')
-  assert.deepEqual([st.van1.ok, st.van2!.ok, st.needsDecision], [true, true, true], 'van 2 open with guests needs a decision')
-  assert.equal(vanStatus(splitVans([P('a', 4, '1')], 2), 2, 'open').van1.ok, false, 'van 1 needs 5')
+  const s = splitVans([P('a', 4, '1'), P('b', 5, '2'), P('c', 3, '3'), P('d', 1, '4'), P('e', 2, '5')], vanSeats(2))
+  assert.deepEqual([s.vans[0].map((p) => p.id), s.guests[0]], [['a', 'b', 'd'], 10])
+  assert.deepEqual([s.vans[1].map((p) => p.id), s.guests[1]], [['c', 'e'], 5])
+  const one = splitVans([P('a', 8, '1'), P('b', 4, '2')], vanSeats(1))
+  assert.deepEqual([one.guests[0], one.over.map((p) => p.id)], [8, ['b']])
+  const st = vanStatus(s, vanSeats(2), 'open')
+  assert.deepEqual([st.vans[0].ok, st.newest!.ok, st.needsDecision], [true, true, true], 'van 2 open with guests needs a decision')
+  assert.equal(vanStatus(splitVans([P('a', 4, '1')], vanSeats(2)), vanSeats(2), 'open').vans[0].ok, false, 'van 1 needs 5')
 })
 
 test('capacity follows the van setting; closing van 2 keeps sold seats and stops sales', () => {
-  assert.deepEqual([capacityFor(null, 'open', 3), capacityFor(1, 'open', 3), capacityFor(2, 'open', 3), capacityFor(1, 'open', 11)], [10, 10, 20, 11])
-  assert.deepEqual([capacityFor(2, 'closed', 13), capacityFor(2, 'closed', 6)], [13, 10])
+  assert.deepEqual([capacityFor(null, 0, 'open', 3), capacityFor(1, 0, 'open', 3), capacityFor(2, 0, 'open', 3), capacityFor(1, 0, 'open', 11)], [10, 10, 20, 11])
+  assert.deepEqual([capacityFor(2, 0, 'closed', 13), capacityFor(2, 0, 'closed', 6)], [13, 10])
+  assert.deepEqual([capacityFor(5, 0, 'open', 31), capacityFor(5, 0, 'closed', 31), capacityFor(3, 2, 'open', 0), capacityFor(1, 1, 'closed', 12)], [50, 40, 34, 12])
 })
 
 test('booking page message: seats only when 4 or fewer left; van 2 unlock; never x/10', () => {
@@ -71,7 +72,7 @@ test('owner sets 2 vans → 20 seats; guests can buy past 12; Close van 2 stops 
   assert.deepEqual([night.van_count, night.capacity], [2, 20])
   book(10, '2026-11-01T00:00:00Z', 'Ann'); book(2, '2026-11-02T00:00:00Z', 'Bob')
   const g = await call(vans.GET, 'http://x', 'GET', undefined, ctx)
-  assert.deepEqual([g.json.status.van1.guests, g.json.status.van2.guests, g.json.status.van2.ok, g.json.split.van2[0].name], [10, 2, false, 'Bob'])
+  assert.deepEqual([g.json.status.vans[0].guests, g.json.status.newest.guests, g.json.status.newest.ok, g.json.split.vans[1][0].name], [10, 2, false, 'Bob'])
 
   const ev = await call(events.GET, 'http://localhost/api/events?storefront=bcc')
   assert.deepEqual([ev.json.events[0].remaining, ev.json.events[0].seatsMessage], [8, '🚐 Van 2 is filling up — 2 already in, just need 2 more and it’s on!'])
@@ -127,4 +128,84 @@ test('reminders: 7 PM summary for tonight once; 8 PM only while van 2 or the che
   db.insertRow('venue_notices', { event_id: night.id, venue_key: 'venue1', venue: 'Sing Sing', channel: 'line', sent_at: new Date().toISOString() })
   db.tables.van_reminders = []
   assert.equal((await hit('8pm')).json.sent, 0, 'nothing left: no 8 PM reminder')
+})
+
+// ── Up to 5 vans (owner, 18 Dec 2026) ──────────────────────────────────
+test('3–5 vans: guests fill vans in order; every extra van needs 4; booking page names the van', () => {
+  const s = splitVans([P('a', 10, '1'), P('b', 6, '2'), P('c', 4, '3'), P('d', 3, '4')], vanSeats(3))
+  assert.deepEqual(s.guests, [10, 10, 3], 'a group goes to the first van it fits in whole')
+  const st = vanStatus(s, vanSeats(3), 'open')
+  assert.deepEqual(st.vans.map((v) => [v.n, v.min, v.state]), [[1, 5, 'running'], [2, 4, 'running'], [3, 4, 'open']])
+  assert.equal(st.newest!.n, 3)
+  assert.equal(vanMessage(4, 'open', 40, 31), '🚐 Van 4 is filling up — 1 already in, just need 3 more and it’s on!')
+  assert.equal(vanMessage(4, 'open', 40, 30), '🚐 Van 3 is full! Book your spot in Van 4 — just need 4 more and it’s on')
+  assert.equal(vanMessage(5, 'open', 50, 31), 'Van 4 is rolling! 🎉', 'vans before the newest one run')
+  assert.equal(vanMessage(3, 'open', 30, 17), '🔥 Only 3 spots left in Van 2')
+  assert.equal(vanMessage(3, 'open', 30, 26), 'Van 3 is rolling! 🎉 Only 4 spots left')
+  assert.equal(vanMessage(5, 'open', 50, 50), null, 'sold out')
+})
+
+test('newest van short of 4 → fit its guests by making just enough of the other vans bigger (12)', () => {
+  const adv = (vans: number, state: 'open' | 'running' | 'closed', q: number[], big = 0) =>
+    vanAdvice(vanStatus(splitVans(q.map((n, i) => P(`p${i}`, n, `${i + 10}`)), vanSeats(vans, big)), vanSeats(vans, big), state))
+  let a = adv(3, 'open', [10, 10, 3])
+  assert.deepEqual([a.kind, a.plan], ['bigger_vans', { vanCount: 2, bigVans: 2, seats: 24 }], '23 guests: Van 1 and 2 bigger')
+  a = adv(3, 'open', [10, 10, 1])
+  assert.deepEqual(a.plan, { vanCount: 2, bigVans: 1, seats: 22 }, '21 guests: only one bigger van')
+  a = adv(4, 'open', [10, 10, 10, 3])
+  assert.deepEqual(a.plan, { vanCount: 3, bigVans: 2, seats: 34 }, '33 guests')
+  assert.equal(adv(2, 'open', [10, 3]).kind, 'owner_call', '13 guests won’t fit one bigger van')
+  assert.equal(adv(3, 'open', [10, 10, 4]).kind, 'run', 'Van 3 has 4')
+  assert.equal(adv(3, 'running', [10, 10, 2]).kind, 'run', 'owner already said run')
+  assert.equal(adv(2, 'running', [12, 11], 2).kind, 'run', 'after bigger vans')
+  assert.deepEqual([biggerVansPlan(5, 43), biggerVansPlan(5, 49)], [{ vanCount: 4, bigVans: 2, seats: 44 }, null])
+})
+
+test('owner: + Add van up to 5 (capacity 10 a van), − Remove only an empty van, a host per van, Use bigger vans', async () => {
+  const post = (body: object) => call(vans.POST, 'http://x', 'POST', body, ctx)
+  assert.equal((await post({ action: 'set_vans', count: 2 })).status, 200)
+  for (const want of [30, 40, 50]) {
+    assert.equal((await post({ action: 'add_van' })).status, 200)
+    assert.equal(night.capacity, want)
+  }
+  assert.deepEqual([night.van_count, night.van2_state], [5, 'open'])
+  assert.equal((await post({ action: 'add_van' })).status, 409, 'no 6th van')
+  assert.equal((await post({ action: 'remove_van' })).status, 200)
+  assert.deepEqual([night.van_count, night.capacity, night.van2_state], [4, 40, 'open'])
+
+  assert.equal((await post({ action: 'set_host', van: 3, name: 'JJ' })).status, 200)
+  assert.equal((await post({ action: 'set_host', van: 4, name: 'Boom' })).status, 200)
+  assert.deepEqual(night.extra_hosts, ['JJ', 'Boom'])
+  assert.equal((await post({ action: 'set_host', van: 2, name: 'JJ' })).status, 400, 'JJ already hosts Van 3')
+  assert.equal((await post({ action: 'set_host', van: 5, name: 'Max' })).status, 400, 'no Van 5 now')
+  const g = await call(vans.GET, 'http://x', 'GET', undefined, ctx)
+  assert.deepEqual(g.json.hosts, ['Ice', null, 'JJ', 'Boom'])
+
+  // 23 guests on 3 vans: Van 3 has 3 → drop it, Van 1 and 2 bigger.
+  assert.equal((await post({ action: 'remove_van' })).status, 200)
+  book(10, '2026-11-01T00:00:00Z', 'A'); book(10, '2026-11-02T00:00:00Z', 'B'); book(3, '2026-11-03T00:00:00Z', 'C')
+  assert.equal((await post({ action: 'remove_van' })).status, 409, 'Van 3 has guests')
+  const before = await call(vans.GET, 'http://x', 'GET', undefined, ctx)
+  assert.deepEqual([before.json.advice.kind, before.json.advice.plan], ['bigger_vans', { vanCount: 2, bigVans: 2, seats: 24 }])
+  assert.equal((await post({ action: 'bigger_vans' })).status, 200)
+  assert.deepEqual([night.van_count, night.big_vans, night.capacity, night.van2_state, night.extra_hosts], [2, 2, 24, 'running', []])
+  const after = await call(vans.GET, 'http://x', 'GET', undefined, ctx)
+  assert.deepEqual([after.json.status.vans.map((v: any) => [v.seats, v.guests]), after.json.split.over.length, after.json.advice.kind], [[[12, 12], [12, 11]], 0, 'run'])
+})
+
+test('a staff host of Van 3 sees and can work the night', async () => {
+  const hostEvents = await import('../app/api/admin/host/events/route.ts')
+  night.extra_hosts = ['JJ']
+  ;(globalThis as any).__admin = { userId: 'h', role: 'staff', displayName: 'JJ' }
+  const r = await call(hostEvents.GET, 'http://x/api/admin/host/events')
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  assert.ok(JSON.stringify(r.json).includes(night.id))
+  ;(globalThis as any).__admin = undefined
+})
+
+test('a group is only spread over vans when no van can take it whole', () => {
+  const s = splitVans([P('a', 10, '1'), P('b', 10, '2'), P('c', 3, '3')], vanSeats(2, 2))
+  assert.deepEqual([s.guests, s.over.length], [[12, 11], 0])
+  assert.deepEqual(s.vans.map((v) => v.filter((p) => p.id === 'c').map((p) => p.quantity)), [[2], [1]])
+  assert.deepEqual(splitVans([P('a', 10, '1'), P('b', 10, '2'), P('c', 5, '3')], vanSeats(2, 2)).over.map((p) => p.id), ['c'], 'no room: over')
 })

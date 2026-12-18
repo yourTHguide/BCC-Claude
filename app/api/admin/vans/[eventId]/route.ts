@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { loadVanNight } from '@/lib/vanData'
-import { BIG_VAN_SEATS, capacityFor } from '@/lib/vans'
+import { MAX_VANS, biggerVansPlan, capacityFor, totalSeats } from '@/lib/vans'
+import { vanHost } from '@/lib/nightHosts'
 import { BCC_PRODUCT_SLUG } from '@/lib/bookingAvailability'
 import { optionLink, proposeDateToNight, resolveOption, sendOptions } from '@/lib/bookingOptions'
 
@@ -10,12 +11,14 @@ export const dynamic = 'force-dynamic'
 
 // Owner van controls for one night (Phase 3D).
 // GET: van split and status. POST { action }:
-//   set_vans { count: 1 | 2 } → van setting; capacity follows (10 / 20)
-//   set_host2 { name }         → the Van 2 host (null to clear)
-//   van2     { state: 'running' | 'closed' | 'open' } → run, close (stop sales) or reopen van 2
-//   bigger_van → one bigger van for 11–12 guests: 1 van, 12 seats, Van 2 closed (sales stop at 12)
-//   send_options { reason: 'night_short' | 'van2_short' } → email website guests their choice link
-//   propose_all { scope: 'night' | 'van2', targetEventId, message? } → one new night proposed to everyone
+//   set_vans { count: 1–5 }    → van setting (all regular vans); capacity follows (10 per van)
+//   add_van / remove_van       → one more van (+10 seats, on sale) / drop the newest van (only when empty)
+//   set_host { van, name }     → the host of van 2–5 (null to clear); set_host2 { name } = van 2
+//   van2     { state: 'running' | 'closed' | 'open' } → run, close (stop sales) or reopen the newest van
+//   bigger_van(s) → the newest van is short: drop it and make just enough of the
+//                   other vans bigger (12 seats) to take everyone; sales stop there
+//   send_options { reason: 'night_short' | 'van2_short' } → email website guests (whole night / newest van) their choice link
+//   propose_all { scope: 'night' | 'van2', targetEventId, message? } → one new night proposed to everyone (or the newest van)
 //   resolve  { optionId, resolution: 'refunded' | 'moved' | 'credited', targetEventId? } → approve
 export async function GET(_req: NextRequest, { params }: { params: { eventId: string } }) {
   const auth = await requireRole(['owner', 'admin'])
@@ -38,7 +41,8 @@ export async function GET(_req: NextRequest, { params }: { params: { eventId: st
     const creditByOpt = new Map(((crs ?? []) as any[]).map((c) => [c.option_id, c]))
     const ev = new Map(((evs ?? []) as any[]).map((e) => [e.id, e]))
     return NextResponse.json({
-      vanCount: d.event.van_count ?? 1, advice: d.advice, host: d.event.host_assigned, host2: d.event.host_assigned_2, van2State: d.event.van2_state, capacity: d.event.capacity, taken: d.taken, split: d.split, status: d.status,
+      vanCount: d.vanCount, bigVans: d.bigVans, maxVans: MAX_VANS, advice: d.advice, host: d.event.host_assigned, host2: d.event.host_assigned_2,
+      hosts: Array.from({ length: d.vanCount }, (_, i) => vanHost(d.event, i + 1)), van2State: d.event.van2_state, capacity: d.event.capacity, taken: d.taken, split: d.split, status: d.status,
       // The guest's personal link (owner only), to send on WhatsApp or copy.
       options: options.map(({ token, ...o }) => ({ ...o, credit: creditByOpt.get(o.id) ?? null, link: optionLink(token), phone: bk.get(o.booking_id)?.guest_whatsapp || bk.get(o.booking_id)?.guest_phone || null, guestName: bk.get(o.booking_id)?.guest_name ?? 'Guest', quantity: bk.get(o.booking_id)?.quantity ?? 1, totalPaid: bk.get(o.booking_id)?.total_paid ?? 0, preferred: o.preferred_event_id ? ev.get(o.preferred_event_id) ?? null : null, proposed: o.proposed_event_id ? ev.get(o.proposed_event_id) ?? null : null })),
     })
@@ -58,31 +62,62 @@ export async function POST(req: NextRequest, { params }: { params: { eventId: st
   const { data: prod } = await db.from('products').select('slug').eq('id', d.event.product_id).maybeSingle()
   if ((prod as any)?.slug !== BCC_PRODUCT_SLUG) return NextResponse.json({ error: 'Vans are only for Club Crawl nights.' }, { status: 409 })
   let patch: Record<string, unknown>
+  const n = d.vanCount
+  const big = d.bigVans
+  const extra = (Array.isArray(d.event.extra_hosts) ? d.event.extra_hosts : []) as (string | null)[]
+  // A new van setting; hosts of vans that no longer exist are cleared (Van 3–5).
+  const vansPatch = (count: number, bigVans: number, state: string, capacity?: number) => ({
+    van_count: count, big_vans: bigVans, van2_state: state, capacity: capacity ?? capacityFor(count, bigVans, state, d.taken),
+    ...(extra.length > Math.max(0, count - 2) ? { extra_hosts: extra.slice(0, Math.max(0, count - 2)) } : {}),
+  })
   if (body.action === 'set_vans') {
     const count = Number(body.count)
-    if (count !== 1 && count !== 2) return NextResponse.json({ error: 'Choose 1 van or 2 vans.' }, { status: 400 })
-    const state = count === 2 ? d.event.van2_state : 'open'
-    patch = { van_count: count, van2_state: state, capacity: capacityFor(count, state, d.taken) }
-  } else if (body.action === 'bigger_van') {
-    if (d.taken > BIG_VAN_SEATS) return NextResponse.json({ error: `${d.taken} guests won’t fit one bigger van (${BIG_VAN_SEATS} seats).` }, { status: 409 })
-    patch = { van_count: 1, van2_state: 'closed', capacity: BIG_VAN_SEATS }
-  } else if (body.action === 'set_host2') {
+    if (!Number.isInteger(count) || count < 1 || count > MAX_VANS) return NextResponse.json({ error: `Choose 1 to ${MAX_VANS} vans.` }, { status: 400 })
+    const state = count >= 2 && count === n ? d.event.van2_state : 'open'
+    patch = vansPatch(count, 0, state)
+  } else if (body.action === 'add_van') {
+    if (n >= MAX_VANS) return NextResponse.json({ error: `${MAX_VANS} vans is the most a night can run.` }, { status: 409 })
+    patch = vansPatch(n + 1, big, 'open')   // the van before it is now running
+  } else if (body.action === 'remove_van') {
+    if (n < 2) return NextResponse.json({ error: 'There is only one van.' }, { status: 409 })
+    const nv = d.status.newest!
+    if (nv.guests > 0 || d.status.over > 0) return NextResponse.json({ error: `Van ${n} has ${nv.guests + d.status.over} guest(s). Use bigger vans, or send them their options first.` }, { status: 409 })
+    const count = n - 1
+    patch = vansPatch(count, Math.min(big, count), 'open')   // the van before it is the newest again, still to decide
+  } else if (body.action === 'bigger_van' || body.action === 'bigger_vans') {
+    if (n === 1 && big >= 1) return NextResponse.json({ error: 'This night already runs one bigger van.' }, { status: 409 })
+    const plan = biggerVansPlan(n, d.taken)
+    if (!plan) return NextResponse.json({ error: `${d.taken} guests won’t fit ${n === 1 ? 'one bigger van (12 seats)' : `${n - 1} van(s), even all bigger (12 seats)`}.` }, { status: 409 })
+    const bigVans = Math.max(plan.bigVans, n === 1 ? 1 : 0)
+    // One van left: closed, so Bókun never reopens Van 2 by itself. More: they all run.
+    patch = vansPatch(plan.vanCount, bigVans, plan.vanCount >= 2 ? 'running' : 'closed', totalSeats(plan.vanCount, bigVans))
+  } else if (body.action === 'set_host2' || body.action === 'set_host') {
+    const van = body.action === 'set_host2' ? 2 : Number(body.van)
+    if (!Number.isInteger(van) || van < 2 || van > n) return NextResponse.json({ error: 'Choose one of this night’s vans (Van 2 or later).' }, { status: 400 })
     const name = body.name ? String(body.name).trim().slice(0, 60) : null
     if (name && name === d.event.host_assigned) return NextResponse.json({ error: 'That’s already the main host.' }, { status: 400 })
-    patch = { host_assigned_2: name }
+    const other = Array.from({ length: n }, (_, i) => i + 1).find((v) => v !== van && v !== 1 && name && vanHost(d.event, v) === name)
+    if (other) return NextResponse.json({ error: `${name} already hosts Van ${other}.` }, { status: 400 })
+    if (van === 2) patch = { host_assigned_2: name }
+    else {
+      const next = Array.from({ length: Math.max(extra.length, van - 2) }, (_, i) => extra[i] ?? null)
+      next[van - 3] = name
+      while (next.length && !next[next.length - 1]) next.pop()
+      patch = { extra_hosts: next }
+    }
   } else if (body.action === 'van2') {
-    if (d.event.van_count !== 2) return NextResponse.json({ error: 'This night isn’t set to 2 vans.' }, { status: 409 })
+    if (n < 2) return NextResponse.json({ error: 'This night runs one van.' }, { status: 409 })
     const state = String(body.state)
-    if (!['running', 'closed', 'open'].includes(state)) return NextResponse.json({ error: 'Unknown van 2 state.' }, { status: 400 })
-    patch = { van2_state: state, capacity: capacityFor(2, state, d.taken) }
+    if (!['running', 'closed', 'open'].includes(state)) return NextResponse.json({ error: 'Unknown van state.' }, { status: 400 })
+    patch = { van2_state: state, capacity: capacityFor(n, big, state, d.taken) }
   } else if (body.action === 'send_options') {
     const reason = body.reason === 'van2_short' ? 'van2_short' : body.reason === 'night_short' ? 'night_short' : null
     if (!reason) return NextResponse.json({ error: 'Choose whole night or van 2.' }, { status: 400 })
-    if (reason === 'van2_short' && d.event.van_count !== 2) return NextResponse.json({ error: 'This night isn’t set to 2 vans.' }, { status: 409 })
+    if (reason === 'van2_short' && n < 2) return NextResponse.json({ error: 'This night runs one van.' }, { status: 409 })
     try {
       const r = await sendOptions(db, d.event.id, reason)
-      // Van 2 not running: stop its sales too.
-      if (reason === 'van2_short' && d.event.van2_state !== 'closed') await db.from('event_dates').update({ van2_state: 'closed', capacity: capacityFor(2, 'closed', d.taken) }).eq('id', d.event.id)
+      // The newest van not running: stop its sales too.
+      if (reason === 'van2_short' && d.event.van2_state !== 'closed') await db.from('event_dates').update({ van2_state: 'closed', capacity: capacityFor(n, big, 'closed', d.taken) }).eq('id', d.event.id)
       console.log(`[vans] ${auth.admin.email ?? auth.admin.userId} sent ${reason} options for ${d.event.event_date} to ${r.sent.length}`)
       return NextResponse.json({ ok: true, ...r })
     } catch (err) {
@@ -91,10 +126,10 @@ export async function POST(req: NextRequest, { params }: { params: { eventId: st
     }
   } else if (body.action === 'propose_all') {
     const scope = body.scope === 'van2' ? 'van2' : 'night'
-    if (scope === 'van2' && d.event.van_count !== 2) return NextResponse.json({ error: 'This night isn’t set to 2 vans.' }, { status: 409 })
+    if (scope === 'van2' && n < 2) return NextResponse.json({ error: 'This night runs one van.' }, { status: 409 })
     const r = await proposeDateToNight(db, d.event.id, scope, String(body.targetEventId ?? ''), body.message ? String(body.message) : null)
     if (r.status !== 200) return NextResponse.json({ error: r.error, ...r }, { status: r.status })
-    if (scope === 'van2' && d.event.van2_state !== 'closed') await db.from('event_dates').update({ van2_state: 'closed', capacity: capacityFor(2, 'closed', d.taken) }).eq('id', d.event.id)
+    if (scope === 'van2' && d.event.van2_state !== 'closed') await db.from('event_dates').update({ van2_state: 'closed', capacity: capacityFor(n, big, 'closed', d.taken) }).eq('id', d.event.id)
     console.log(`[vans] ${auth.admin.email ?? auth.admin.userId} proposed ${body.targetEventId} to ${scope} of ${d.event.event_date}: ${r.sent?.length ?? 0} sent`)
     return NextResponse.json({ ok: true, ...r })
   } else if (body.action === 'resolve') {

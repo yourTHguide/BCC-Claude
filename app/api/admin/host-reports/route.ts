@@ -4,6 +4,7 @@ import { getServiceSupabase } from '@/lib/supabase'
 import { BCC_PRODUCT_SLUG } from '@/lib/bookingAvailability'
 import { addDaysISO, bangkokToday } from '@/lib/dates'
 import { hostPay, type PayoutState } from '@/lib/hostPayout'
+import { nightHosts } from '@/lib/nightHosts'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
   const { data: product } = await db.from('products').select('id').eq('slug', BCC_PRODUCT_SLUG).maybeSingle()
   if (!product) return NextResponse.json({ nights: [] })
   const { data: nights, error } = await db.from('event_dates')
-    .select('id, event_date, night_name, host_assigned, host_assigned_2, host_fee_final, host_payment_status, operation_verdict')
+    .select('id, event_date, night_name, host_assigned, host_assigned_2, extra_hosts, host_fee_final, host_payment_status, operation_verdict')
     .eq('product_id', (product as any).id).gte('event_date', addDaysISO(today, -days)).lte('event_date', today)
     .order('event_date', { ascending: false })
   if (error) return NextResponse.json({ error: 'Could not load nights.' }, { status: 500 })
@@ -32,9 +33,9 @@ export async function GET(req: NextRequest) {
   const exps = (expenses ?? []) as any[]
   const ORDER: PayoutState[] = ['confirm_hosted', 'report_due', 'in_review', 'ready_to_pay', 'paid']
   const list = ((nights ?? []) as any[])
-    .filter((n) => n.host_assigned || n.host_assigned_2 || reps.some((r) => r.event_id === n.id) || exps.some((e) => e.event_id === n.id))
+    .filter((n) => nightHosts(n).length > 0 || reps.some((r) => r.event_id === n.id) || exps.some((e) => e.event_id === n.id))
     .map((n) => {
-      const hosts = [n.host_assigned, n.host_assigned_2].filter(Boolean) as string[]
+      const hosts = nightHosts(n)
       const nr = reps.filter((r) => r.event_id === n.id)
       const ex = exps.filter((e) => e.event_id === n.id)
       const perHost = hosts.length ? hosts : nr.map((r) => r.host_name)

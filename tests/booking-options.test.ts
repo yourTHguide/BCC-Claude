@@ -48,7 +48,7 @@ test('van 2 short: one click emails only van 2 website guests (guest records mad
   const mail = (globalThis as any).__mail.sent
   assert.equal(mail.length, 2)
   assert.match(mail[0].subject, /Change to your booking: TGIF Bangkok/)
-  assert.ok(mail[0].html.includes('Van 2 didn’t reach the 4 guests') && mail[0].html.includes('/my-booking/'))
+  assert.ok(mail[0].html.includes('Your van didn’t reach the 4 guests') && mail[0].html.includes('/my-booking/'))
   assert.deepEqual(db.tables.guests.map((g) => g.email).sort(), ['ann@example.test', 'bo@example.test'])
   assert.equal(db.tables.bookings.find((b) => b.id === 'b2').guest_id, db.tables.guests.find((g) => g.email === 'ann@example.test').id)
   const again = await call(vans.POST, 'POST', { action: 'send_options', reason: 'van2_short' })

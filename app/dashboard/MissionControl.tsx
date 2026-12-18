@@ -131,8 +131,13 @@ export default function MissionControl({ name }: { name?: string | null }) {
                   </div>
                   {t.vans && (
                     <div className="mt-3 space-y-0.5 text-sm">
-                      <div>🚐 Van 1 · {t.vans.van1.guests}/10 <span className={t.vans.van1.ok ? 'text-emerald-300/90' : 'text-amber-300'}>{t.vans.van1.ok ? '✓' : `needs ${t.vans.van1.min}`}</span></div>
-                      {t.vans.van2 && <div>🚐 Van 2 · {t.vans.van2.guests}/10 <span className={t.vans.van2.state === 'running' ? 'text-emerald-300/90' : t.vans.van2.state === 'closed' ? 'text-white/40' : 'text-amber-300'}>{t.vans.van2.state === 'running' ? '✓ running' : t.vans.van2.state === 'closed' ? 'closed' : `needs ${t.vans.van2.min}`}</span></div>}
+                      {t.vans.vans.map((v: any) => (
+                        <div key={v.n}>🚐 Van {v.n} · {v.guests}/{v.seats}{' '}
+                          {v.n === 1
+                            ? <span className={v.ok ? 'text-emerald-300/90' : 'text-amber-300'}>{v.ok ? '✓' : `needs ${v.min}`}</span>
+                            : <span className={v.state === 'running' ? 'text-emerald-300/90' : v.state === 'closed' ? 'text-white/40' : 'text-amber-300'}>{v.state === 'running' ? '✓ running' : v.state === 'closed' ? 'closed' : `needs ${v.min}`}</span>}
+                        </div>
+                      ))}
                     </div>
                   )}
                   {t.advice && <div className="mt-3 text-xs text-white/60">Suggested: {t.advice}</div>}

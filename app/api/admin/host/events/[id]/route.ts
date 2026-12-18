@@ -3,6 +3,7 @@ import { requireAdmin } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { bangkokToday } from '@/lib/dates'
 import { loadDoorGuests } from '@/lib/doorList'
+import { canWorkNight } from '@/lib/hostReports'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,7 +41,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   const { data: event, error: eventError }: { data: any; error: any } = await supabase
     .from('event_dates')
     .select(
-      'id, event_date, night_name, night_slug, is_open, host_assigned, host_assigned_2, ' +
+      'id, event_date, night_name, night_slug, is_open, host_assigned, host_assigned_2, extra_hosts, ' +
         'meet_up_location, whatsapp_group_link, venue_route, van_or_taxi_contact, ' +
         'special_notes, operation_verdict, start_time_override, products ( default_start_time )'
     )
@@ -57,7 +58,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 
   // Assignment check — staff may only open an event assigned to them.
   // Owner/admin bypass this entirely (also how they preview the Host view).
-  if (auth.admin.role === 'staff' && event.host_assigned !== auth.admin.displayName && event.host_assigned_2 !== auth.admin.displayName) {
+  if (!canWorkNight(auth.admin, event.host_assigned, event.host_assigned_2, event.extra_hosts)) {
     return NextResponse.json({ error: 'Not your assigned event' }, { status: 403 })
   }
 

@@ -16,7 +16,7 @@ const baht = (n: number) => `฿${Math.round(n ?? 0).toLocaleString()}`
 const card = { background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '14px', padding: '16px', marginBottom: '12px' }
 const REASON: Record<string, string> = {
   night_short: 'Not enough guests booked this night to run it, so we can’t go ahead. Sorry about that!',
-  van2_short: 'Van 2 didn’t reach the 4 guests it needs, so it won’t run — and Van 1 is full. Sorry about that!',
+  van2_short: 'Your van didn’t reach the 4 guests it needs, so it won’t run — and the other van(s) are full. Sorry about that!',
   date_proposal: 'We’re sorry — we need to move this night.',
 }
 
