@@ -64,6 +64,8 @@ interface EventDate {
   special_notes: string | null
   host_payment_status: string
   host_fee_final: number | null
+  capacity?: number | null
+  van_count?: number | null
 }
 
 interface Booking {
@@ -173,6 +175,31 @@ function ConfirmModal({ title, message, confirmLabel, onConfirm, onCancel }: {
 }
 
 // ── Day Panel ───────────────────────────────────────────────
+type PanelTab = 'plan' | 'guests' | 'bookings' | 'money'
+const PANEL_TABS: [PanelTab, string][] = [['plan', 'Plan'], ['guests', 'Guests'], ['bookings', 'Bookings'], ['money', 'Money']]
+let lastPanelTab: PanelTab = 'plan'
+const VERDICT_SHORT: Record<string, string> = {
+  'Pending': 'Pending', 'Pre-confirmation': 'Pre-confirm', 'Operation Confirmed': 'Confirmed',
+  'Cancelled / Rescheduled': 'Cancelled', 'Completed': 'Completed', 'Reviewed': 'Reviewed',
+}
+
+// A section that folds down: one tap on the title row opens or closes it.
+function Fold({ title, summary, summaryColor, open, onToggle, children }: { title: string; summary?: string; summaryColor?: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <div style={{ background:'rgba(255,255,255,0.03)', border:'1px solid rgba(255,255,255,0.08)', borderRadius:'12px', marginBottom:'12px' }}>
+      <button type="button" onClick={onToggle} aria-expanded={open}
+        style={{ width:'100%', minHeight:'48px', padding:'0 14px', display:'flex', justifyContent:'space-between', alignItems:'center', gap:'10px', background:'transparent', border:0, color:'#fff', cursor:'pointer', fontFamily:'Inter, sans-serif', fontSize:'13px', fontWeight:600, textAlign:'left' }}>
+        <span>{title}</span>
+        <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', fontWeight:500, color: summaryColor ?? 'rgba(255,255,255,0.6)', whiteSpace:'nowrap' }}>
+          {summary}
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" style={{ transform: open ? 'rotate(180deg)' : 'none' }}><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </span>
+      </button>
+      {open && <div style={{ padding:'0 14px 14px' }}>{children}</div>}
+    </div>
+  )
+}
+
 function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () => void, onUpdate: () => void }) {
   const [bookings, setBookings] = useState<Booking[]>([])
   const [otaBookings, setOtaBookings] = useState<OTABooking[]>([])
@@ -199,6 +226,25 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
       setHostNames(Array.from(new Set([...HOSTS, ...names])))
     }).catch(() => {})
   }, [])
+
+  // ── Panel layout (Dec 2026): four tabs, fold-down sections ──
+  // The tab you were on stays when you open another night.
+  const [tab, setTab] = useState<PanelTab>(() => lastPanelTab)
+  useEffect(() => { lastPanelTab = tab }, [tab])
+  const [bookingSource, setBookingSource] = useState<'web'|'ota'>('ota')
+  const routeMissing = !event.meet_up_location || !event.whatsapp_group_link || !event.venue_route?.venue1
+  const [folds, setFolds] = useState({ route: routeMissing, notes: false, msgs: false, exp: true, hostPay: false })
+  useEffect(() => {
+    setFolds(f => ({ ...f, route: !event.meet_up_location || !event.whatsapp_group_link || !event.venue_route?.venue1 }))
+  }, [event.id])
+  const toggleFold = (k: keyof typeof folds) => setFolds(f => ({ ...f, [k]: !f[k] }))
+  // The 8 PM checklist, same as the Tonight page.
+  const [checklist, setChecklist] = useState<{ key: string; label: string; ok: boolean; detail?: string }[] | null>(null)
+  const refreshChecklist = useCallback(() => {
+    fetch(`/api/admin/tonight/${event.id}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null))
+      .then(j => setChecklist(j?.checklist ?? []))
+      .catch(() => setChecklist([]))
+  }, [event.id])
 
   // ── Operations layer state ──
   const [confirmModal, setConfirmModal] = useState<{ title:string, message:string, confirmLabel:string, onConfirm:()=>void } | null>(null)
@@ -681,6 +727,16 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
     if (hostFeeInput === '' || parseInt(hostFeeInput) === prev) setHostFeeInput(String(suggestedFee))
   }, [suggestedFee, detailLoadedId, event.id])
   const meetupIssues = sendMeetupIssuesFor()
+  const checklistLeft = (checklist ?? []).filter(c => !c.ok).length
+  useEffect(() => { setChecklist(null) }, [event.id])
+  useEffect(() => {
+    const t = setTimeout(refreshChecklist, 300)
+    return () => clearTimeout(t)
+  }, [refreshChecklist, localEvent.host_assigned, localEvent.meet_up_location, localEvent.whatsapp_group_link, JSON.stringify(localEvent.venue_route)])
+  const routeSet = [localEvent.meet_up_location, localEvent.whatsapp_group_link, localEvent.venue_route?.venue1, localEvent.van_or_taxi_contact].filter(Boolean).length
+  const routeSummary = routeSet === 4 ? 'All set' : `${routeSet} of 4 set`
+  const meetupSent = [...bookings, ...otaBookings].filter((b: any) => b.meetup_sent_at).length
+  const meetupSummary = `Meet-up email: ${meetupSent} of ${bookings.length + otaBookings.length} sent`
 
   const dateObj = new Date(event.event_date + 'T00:00:00')
   const formattedDate = dateObj.toLocaleDateString('en', { weekday:'long', day:'numeric', month:'long' })
@@ -695,202 +751,302 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
     // not the content inside the panel. `maxWidth` still caps it at 420px
     // from the sm breakpoint up, so desktop is pixel-identical to before.
     <div className="w-full sm:max-w-[420px]" style={{ position:'fixed', top:0, right:0, bottom:0, background:'#1A0015', borderLeft:'1px solid rgba(255,255,255,0.08)', zIndex:200, overflowY:'auto', fontFamily:'Inter, sans-serif' }}>
-      {/* Header */}
-      <div style={{ padding:'20px 24px', borderBottom:'1px solid rgba(255,255,255,0.08)', display:'flex', justifyContent:'space-between', alignItems:'flex-start', position:'sticky', top:0, background:'#1A0015', zIndex:10 }}>
-        <div>
-          <p style={{ ...S.eyebrow, marginBottom:'4px' }}>{formattedDate}</p>
-          <h2 style={{ fontWeight:600, fontSize:'18px', color:'#fff', margin:0 }}>{localEvent.night_name}</h2>
+      {/* Header: night, at-a-glance numbers and the four tabs stay put */}
+      <div style={{ padding:'16px 20px 12px', borderBottom:'1px solid rgba(255,255,255,0.08)', position:'sticky', top:0, background:'#1A0015', zIndex:10, display:'grid', gap:'12px' }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:'12px' }}>
+          <div>
+            <p style={{ ...S.eyebrow, marginBottom:'4px' }}>{formattedDate}</p>
+            <h2 style={{ fontWeight:600, fontSize:'18px', color:'#fff', margin:0 }}>{localEvent.night_name}</h2>
+          </div>
+          <div style={{ display:'flex', gap:'8px', alignItems:'center' }}>
+            <OnSaleToggle on={localEvent.is_open} onChange={() => toggleOpen()} />
+            <button onClick={onClose} aria-label="Close panel" style={{ ...S.btn, ...S.btnGhost, padding:'0 12px' }}>✕</button>
+          </div>
         </div>
-        <div style={{ display:'flex', gap:'8px', alignItems:'center' }}>
-          <OnSaleToggle on={localEvent.is_open} onChange={() => toggleOpen()} />
-          <button onClick={onClose} style={{ ...S.btn, ...S.btnGhost, padding:'0 12px' }}>✕</button>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(4, minmax(0, 1fr))', gap:'6px' }}>
+          {[
+            { label:'GUESTS', val:String(totalGuests), sub: localEvent.capacity != null ? `/${localEvent.capacity}` : '', color: minMet ? '#fff' : '#FCD34D' },
+            { label:'VANS', val:String(localEvent.van_count ?? 1), sub: (localEvent.van_count ?? 1) === 1 ? ' van' : ' vans' },
+            { label:'IN', val:String(checkedInGuests), sub:`/${totalGuests}` },
+            { label:'PROFIT', val:`฿${profit.toLocaleString()}`, sub:'', color: profit >= 0 ? '#fff' : '#FCA5A5' },
+          ].map(t => (
+            <div key={t.label} style={{ background:'rgba(255,255,255,0.05)', borderRadius:'10px', padding:'7px 9px', minWidth:0 }}>
+              <p style={{ fontSize:'10px', letterSpacing:'0.08em', color:'rgba(255,255,255,0.6)', margin:0 }}>{t.label}</p>
+              <p style={{ fontSize:'15px', fontWeight:700, color: t.color ?? '#fff', margin:'2px 0 0', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{t.val}<span style={{ fontSize:'11px', fontWeight:500, color:'rgba(255,255,255,0.6)' }}>{t.sub}</span></p>
+            </div>
+          ))}
+        </div>
+        <div role="tablist" aria-label="Night panel sections" style={{ display:'grid', gridTemplateColumns:'repeat(4, minmax(0, 1fr))', gap:'4px', background:'rgba(255,255,255,0.05)', padding:'4px', borderRadius:'10px' }}>
+          {PANEL_TABS.map(([k, label]) => {
+            const on = tab === k
+            const badge = k === 'plan' && checklistLeft ? String(checklistLeft) : ''
+            return (
+              <button key={k} type="button" role="tab" aria-selected={on} onClick={() => setTab(k)}
+                style={{ height:'36px', border:0, borderRadius:'8px', fontSize:'13px', fontWeight:600, cursor:'pointer', fontFamily:'Inter, sans-serif', background: on ? '#EA003A' : 'transparent', color: on ? '#fff' : 'rgba(255,255,255,0.75)' }}>
+                {label}{badge && <span style={{ marginLeft:'4px', fontSize:'11px', color: on ? '#fff' : '#FCD34D' }}>{badge}</span>}
+              </button>
+            )
+          })}
         </div>
       </div>
 
-      <div style={{ padding:'20px 24px' }}>
+      <div style={{ padding:'16px 20px 40px' }}>
 
-        {/* Min status */}
-        <div style={{ ...S.card, borderLeft:`3px solid ${minMet?'#22c55e':'#f59e0b'}`, marginBottom:'16px' }}>
-          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
-            <div>
-              <p style={{ ...S.label }}>GUESTS (MIN. 5)</p>
-              <p style={{ fontWeight:700, fontSize:'28px', color: minMet?'#22c55e':'#f59e0b', margin:0 }}>{totalGuests}</p>
-            </div>
-            <div style={{ textAlign:'right' }}>
-              <p style={{ ...S.label }}>STATUS</p>
-              <p style={{ fontWeight:600, fontSize:'14px', color: minMet?'#22c55e':'#f59e0b' }}>{minMet ? '✓ Confirmed' : `Need ${5-totalGuests} more`}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Host */}
-        <div style={{ marginBottom:'16px' }}>
-          <label style={S.label}>ASSIGNED HOST</label>
-          <select value={localEvent.host_assigned||''} onChange={e => updateHost(e.target.value)} style={S.input}>
-            <option value="">Unassigned</option>
-            {Array.from(new Set([...hostNames, ...(localEvent.host_assigned ? [localEvent.host_assigned] : [])])).map(h => <option key={h} value={h}>{h}</option>)}
-          </select>
-        </div>
-
-
-        {/* ── Vans (Phase 3D) ── */}
-        <VanPanel eventId={localEvent.id} />
-
-        {/* ── Operations ── */}
-        <div style={{ ...S.card, marginBottom:'16px' }}>
-          <p style={{ ...S.label, marginBottom:'16px' }}>OPERATIONS</p>
-
-          <div style={{ marginBottom:'14px' }}>
-            <label style={S.label}>OPERATION VERDICT</label>
-            <select value={localEvent.operation_verdict} onChange={e => updateVerdict(e.target.value)} style={S.input}>
-              {VERDICT_OPTIONS.map(v => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </div>
-
-          <div style={{ marginBottom:'14px' }}>
-            <label style={S.label}>MEET-UP LOCATION</label>
-            <input
-              value={opsDraft.meet_up_location}
-              onChange={e => setOpsDraft(d => ({ ...d, meet_up_location: e.target.value }))}
-              onBlur={() => saveOpsField({ meet_up_location: opsDraft.meet_up_location })}
-              style={S.input}
-              placeholder="e.g. Havana Social, Sukhumvit Soi 11"
-            />
-          </div>
-
-          <div style={{ marginBottom:'14px' }}>
-            <label style={S.label}>WHATSAPP GROUP LINK</label>
-            <input
-              value={opsDraft.whatsapp_group_link}
-              onChange={e => setOpsDraft(d => ({ ...d, whatsapp_group_link: e.target.value }))}
-              onBlur={() => saveOpsField({ whatsapp_group_link: opsDraft.whatsapp_group_link })}
-              style={S.input}
-              placeholder="https://chat.whatsapp.com/..."
-            />
-          </div>
-
-          <div style={{ marginBottom:'14px' }}>
-            <label style={S.label}>VENUE ROUTE</label>
-            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'8px' }}>
-              <input value={opsDraft.venue1} onChange={e=>setOpsDraft(d=>({...d,venue1:e.target.value}))} onBlur={()=>updateVenueRoute({venue1:opsDraft.venue1})} style={S.input} placeholder="Venue 1 (meet-up)"/>
-              <input value={opsDraft.venue2} onChange={e=>setOpsDraft(d=>({...d,venue2:e.target.value}))} onBlur={()=>updateVenueRoute({venue2:opsDraft.venue2})} style={S.input} placeholder="Venue 2"/>
-              <input value={opsDraft.venue3} onChange={e=>setOpsDraft(d=>({...d,venue3:e.target.value}))} onBlur={()=>updateVenueRoute({venue3:opsDraft.venue3})} style={S.input} placeholder="Venue 3"/>
-              <input value={opsDraft.venue4} onChange={e=>setOpsDraft(d=>({...d,venue4:e.target.value}))} onBlur={()=>updateVenueRoute({venue4:opsDraft.venue4})} style={S.input} placeholder="Venue 4 (optional)"/>
-              <input value={opsDraft.backup} onChange={e=>setOpsDraft(d=>({...d,backup:e.target.value}))} onBlur={()=>updateVenueRoute({backup:opsDraft.backup})} style={S.input} placeholder="Backup venue (optional)"/>
-              <input value={opsDraft.route_notes} onChange={e=>setOpsDraft(d=>({...d,route_notes:e.target.value}))} onBlur={()=>updateVenueRoute({notes:opsDraft.route_notes})} style={S.input} placeholder="Route notes (optional)"/>
-            </div>
-          </div>
-
-          <div style={{ marginBottom:'14px' }}>
-            <label style={S.label}>VAN / TAXI CONTACT</label>
-            <input
-              value={opsDraft.van_or_taxi_contact}
-              onChange={e => setOpsDraft(d => ({ ...d, van_or_taxi_contact: e.target.value }))}
-              onBlur={() => saveOpsField({ van_or_taxi_contact: opsDraft.van_or_taxi_contact })}
-              style={S.input}
-              placeholder="Name / phone"
-            />
-          </div>
-
-          <div style={{ marginBottom:'16px' }}>
-            <label style={S.label}>SPECIAL NOTES</label>
-            <textarea
-              value={opsDraft.special_notes}
-              onChange={e => setOpsDraft(d => ({ ...d, special_notes: e.target.value }))}
-              onBlur={() => saveOpsField({ special_notes: opsDraft.special_notes })}
-              style={{ ...S.input, height:'70px', padding:'10px 12px', resize:'vertical' as const }}
-              placeholder="Guest issues, dress code warnings, route changes, anything the host should know"
-            />
-          </div>
-
-          {/* Host fee */}
-          <div style={{ background:'rgba(255,255,255,0.03)', borderRadius:'8px', padding:'14px', marginBottom:'16px' }}>
-            <p style={{ ...S.label, marginBottom:'10px' }}>HOST PAYMENT</p>
-            <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginBottom:'10px' }}>
-              Suggested fee for {checkedInGuests} checked-in guest{checkedInGuests!==1?'s':''}: <strong style={{color:'#fff'}}>฿{suggestedFee.toLocaleString()}</strong>
-            </p>
-            <div style={{ display:'flex', gap:'8px', marginBottom:'10px' }}>
-              <input type="number" value={hostFeeInput} onChange={e=>setHostFeeInput(e.target.value)} onBlur={saveHostFee} style={{...S.input, flex:1}} placeholder="Final fee (฿)"/>
-              <button onClick={() => useSuggestedFee(suggestedFee)} style={{ ...S.btn, ...S.btnGhost, whiteSpace:'nowrap' }}>Use suggested</button>
-            </div>
-            <div style={{ display:'flex', gap:'8px', alignItems:'center' }}>
-              <select value={localEvent.host_payment_status} onChange={e => saveOpsField({ host_payment_status: e.target.value })} style={{...S.input, flex:1}}>
-                <option value="Not calculated">Not calculated</option>
-                <option value="Calculated">Calculated</option>
-                <option value="Paid">Paid</option>
-              </select>
-            </div>
-            {localEvent.host_payment_status !== 'Paid' && (
-              <div style={{ marginTop:'12px', paddingTop:'12px', borderTop:'1px solid rgba(255,255,255,0.08)' }}>
-                <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginBottom:'8px' }}>Pay host: fee above + this night's van and drinks, saved in one step.</p>
-                <div style={{ display:'flex', gap:'8px', marginBottom:'8px' }}>
-                  <input type="number" min={0} value={payVan} onChange={e=>setPayVan(e.target.value)} style={{...S.input, flex:1}} placeholder="Van / taxi (฿)"/>
-                  <input type="number" min={0} value={payDrinks} onChange={e=>setPayDrinks(e.target.value)} style={{...S.input, flex:1}} placeholder="Drinks (฿)"/>
-                </div>
-                <label style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', color:'rgba(255,255,255,0.7)', marginBottom:'10px', cursor:'pointer' }}>
-                  <input type="checkbox" checked={payPersonal} onChange={e=>setPayPersonal(e.target.checked)}/>
-                  Paid on personal card (I hosted / paid the van myself)
-                </label>
-                <button onClick={() => markHostPaid(suggestedFee)} style={{ ...S.btn, ...S.btnRed, width:'100%' }}>Pay host</button>
+        {/* ── PLAN: decide first, then the 8 PM list, vans, meet-up ── */}
+        {tab === 'plan' && (<>
+          <VanPanel compact eventId={localEvent.id} mainHost={localEvent.host_assigned || null} onMainHost={updateHost} onChanged={() => { onUpdate(); refreshChecklist() }}
+            decision={<>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(3, minmax(0, 1fr))', gap:'6px' }}>
+                {VERDICT_OPTIONS.map(v => {
+                  const on = localEvent.operation_verdict === v
+                  const tone = v === 'Operation Confirmed' ? '#22c55e' : v === 'Cancelled / Rescheduled' ? '#EA003A' : 'rgba(255,255,255,0.55)'
+                  return <button key={v} type="button" onClick={() => { if (!on) updateVerdict(v) }} aria-pressed={on}
+                    style={{ height:'38px', borderRadius:'8px', fontSize:'12px', fontWeight:600, cursor:'pointer', fontFamily:'Inter, sans-serif', color:'#fff', border:`1px solid ${on ? tone : 'rgba(255,255,255,0.15)'}`, background: on ? 'rgba(255,255,255,0.10)' : 'transparent' }}>{VERDICT_SHORT[v] ?? v}</button>
+                })}
               </div>
-            )}
+              <p style={{ fontSize:'12px', color: minMet ? '#6EE7B7' : '#FCD34D', margin:0 }}>{totalGuests} guest{totalGuests===1?'':'s'} · {minMet ? 'minimum of 5 met' : `need ${5-totalGuests} more for the minimum of 5`}</p>
+            </>}
+          />
+
+          <div style={{ ...S.card, marginBottom:'12px' }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'8px' }}>
+              <p style={{ ...S.label, margin:0 }}>BEFORE 8 PM{checklist ? ` · ${checklistLeft ? `${checklistLeft} LEFT` : 'ALL DONE'}` : ''}</p>
+              <a href={`/dashboard/tonight/${localEvent.id}`} style={{ fontSize:'12px', color:'rgba(255,255,255,0.7)' }}>Tonight page →</a>
+            </div>
+            {!checklist && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.4)', margin:0 }}>Loading…</p>}
+            {checklist?.map(c => (
+              <div key={c.key} style={{ display:'flex', gap:'8px', fontSize:'13px', padding:'2px 0' }}>
+                <span style={{ color: c.ok ? '#6EE7B7' : '#FCD34D', width:'14px' }}>{c.ok ? '✓' : '○'}</span>
+                <span style={{ color: c.ok ? 'rgba(255,255,255,0.7)' : '#fff' }}>{c.label}{c.detail && (c.key === 'venues' || c.ok) ? <span style={{ color:'rgba(255,255,255,0.5)' }}> · {c.detail}</span> : null}</span>
+              </div>
+            ))}
           </div>
 
-          {/* Guest attendance: same door list as /operator and the Host view */}
-          <div style={{ marginBottom:'16px' }}>
-            <p style={{ ...S.label, marginBottom:'10px' }}>GUEST ATTENDANCE</p>
-            <DoorList
-              guests={[
-                ...bookings.map((b: any): DoorGuest => ({
-                  id: b.id, table: 'bookings', name: b.guest_name || b.guest_email || 'Guest', quantity: b.quantity,
-                  source: b.source || 'website', status: b.attendance_status, email: b.guest_email || null,
-                  phone: b.guest_whatsapp || b.guest_phone || null, ref: null, notes: b.notes || null,
-                  attendeeNames: [...(b.booking_attendees ?? [])].sort((x: any, y: any) => x.position - y.position).map((a: any) => a.full_name),
-                  arrived: peopleHere(b),
-                })),
-                ...otaBookings.map((o: any): DoorGuest => ({
-                  id: o.id, table: 'ota_bookings', name: o.guest_name || 'Guest', quantity: o.quantity, source: o.source,
-                  status: o.attendance_status, email: o.guest_email || null, phone: null, ref: null, notes: o.notes || null, attendeeNames: [],
-                  arrived: peopleHere(o),
-                })),
-              ].sort((p, q) => p.name.trim().localeCompare(q.name.trim(), 'en', { sensitivity: 'base' }))}
-              theme={DOOR_THEME}
-              scanHref="/dashboard/checkin"
-              onChanged={loadDetail}
-            />
-          </div>
-
-          {/* Actions */}
-          <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
-            <div style={{ display:'flex', gap:'8px' }}>
-              <button onClick={copyHostBrief} style={{ ...S.btn, ...S.btnGhost, flex:1 }}>
-                {briefCopyState==='copied' ? '✓ Copied' : 'Copy Host Brief'}
-              </button>
-              <button onClick={downloadHostBrief} style={{ ...S.btn, ...S.btnGhost, flex:1 }}>Download .txt</button>
+          <Fold title="Meet-up, WhatsApp & route" summary={routeSummary} open={folds.route} onToggle={() => toggleFold('route')}>
+            <div style={{ marginBottom:'14px' }}>
+              <label style={S.label}>MEET-UP LOCATION</label>
+              <input
+                value={opsDraft.meet_up_location}
+                onChange={e => setOpsDraft(d => ({ ...d, meet_up_location: e.target.value }))}
+                onBlur={() => saveOpsField({ meet_up_location: opsDraft.meet_up_location })}
+                style={S.input}
+                placeholder="e.g. Havana Social, Sukhumvit Soi 11"
+              />
             </div>
 
-            <button onClick={copyPreConfirmMessage} style={{ ...S.btn, ...S.btnGhost }}>
-              {preConfirmCopyState==='copied' ? '✓ Copied' : 'Copy Pre-confirmation Message'}
-            </button>
+            <div style={{ marginBottom:'14px' }}>
+              <label style={S.label}>WHATSAPP GROUP LINK</label>
+              <input
+                value={opsDraft.whatsapp_group_link}
+                onChange={e => setOpsDraft(d => ({ ...d, whatsapp_group_link: e.target.value }))}
+                onBlur={() => saveOpsField({ whatsapp_group_link: opsDraft.whatsapp_group_link })}
+                style={S.input}
+                placeholder="https://chat.whatsapp.com/..."
+              />
+            </div>
 
-            <div style={{ marginTop:'6px' }}>
-              <p style={{ ...S.label, marginBottom:'8px' }}>CONFIRMED MEETUP EMAIL</p>
-              <MeetupSender
-                eventId={localEvent.id}
-                nightName={localEvent.night_name}
-                eventDate={event.event_date}
+            <div style={{ marginBottom:'14px' }}>
+              <label style={S.label}>VENUE ROUTE</label>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'8px' }}>
+                <input value={opsDraft.venue1} onChange={e=>setOpsDraft(d=>({...d,venue1:e.target.value}))} onBlur={()=>updateVenueRoute({venue1:opsDraft.venue1})} style={S.input} placeholder="Venue 1 (meet-up)"/>
+                <input value={opsDraft.venue2} onChange={e=>setOpsDraft(d=>({...d,venue2:e.target.value}))} onBlur={()=>updateVenueRoute({venue2:opsDraft.venue2})} style={S.input} placeholder="Venue 2"/>
+                <input value={opsDraft.venue3} onChange={e=>setOpsDraft(d=>({...d,venue3:e.target.value}))} onBlur={()=>updateVenueRoute({venue3:opsDraft.venue3})} style={S.input} placeholder="Venue 3"/>
+                <input value={opsDraft.venue4} onChange={e=>setOpsDraft(d=>({...d,venue4:e.target.value}))} onBlur={()=>updateVenueRoute({venue4:opsDraft.venue4})} style={S.input} placeholder="Venue 4 (optional)"/>
+                <input value={opsDraft.backup} onChange={e=>setOpsDraft(d=>({...d,backup:e.target.value}))} onBlur={()=>updateVenueRoute({backup:opsDraft.backup})} style={S.input} placeholder="Backup venue (optional)"/>
+                <input value={opsDraft.route_notes} onChange={e=>setOpsDraft(d=>({...d,route_notes:e.target.value}))} onBlur={()=>updateVenueRoute({notes:opsDraft.route_notes})} style={S.input} placeholder="Route notes (optional)"/>
+              </div>
+            </div>
+
+            <div style={{ marginBottom:'14px' }}>
+              <label style={S.label}>VAN / TAXI CONTACT</label>
+              <input
+                value={opsDraft.van_or_taxi_contact}
+                onChange={e => setOpsDraft(d => ({ ...d, van_or_taxi_contact: e.target.value }))}
+                onBlur={() => saveOpsField({ van_or_taxi_contact: opsDraft.van_or_taxi_contact })}
+                style={S.input}
+                placeholder="Name / phone"
+              />
+            </div>
+          </Fold>
+
+          <Fold title="Special notes for the host" summary={localEvent.special_notes ? 'Has notes' : 'Empty'} open={folds.notes} onToggle={() => toggleFold('notes')}>
+            <div style={{ marginBottom:0 }}>
+              <label style={S.label}>SPECIAL NOTES</label>
+              <textarea
+                value={opsDraft.special_notes}
+                onChange={e => setOpsDraft(d => ({ ...d, special_notes: e.target.value }))}
+                onBlur={() => saveOpsField({ special_notes: opsDraft.special_notes })}
+                style={{ ...S.input, height:'70px', padding:'10px 12px', resize:'vertical' as const }}
+                placeholder="Guest issues, dress code warnings, route changes, anything the host should know"
+              />
+            </div>
+          </Fold>
+        </>)}
+
+        {/* ── GUESTS: check-in, then messages ── */}
+        {tab === 'guests' && (<>
+          <div style={{ ...S.card, marginBottom:'12px' }}>
+            <p style={{ ...S.label, marginBottom:'8px' }}>CHECK-IN · {checkedInGuests} OF {totalGuests} HERE</p>
+            <div style={{ height:'6px', borderRadius:'999px', background:'rgba(255,255,255,0.08)', marginBottom:'12px' }}>
+              <div style={{ width:`${totalGuests ? Math.min(100, Math.round(checkedInGuests * 100 / totalGuests)) : 0}%`, height:'6px', borderRadius:'999px', background:'#22c55e' }} />
+            </div>
+            {/* Guest attendance: same door list as /operator and the Host view */}
+            <div>
+                          <DoorList
                 guests={[
-                  ...bookings.map((b: Booking): MeetupGuest => ({ table:'bookings', id:b.id, name:b.guest_name||b.guest_email||'Guest', quantity:b.quantity, email:b.guest_email||null, sentAt:b.meetup_sent_at??null, attendance:b.attendance_status })),
-                  ...otaBookings.map((o): MeetupGuest => ({ table:'ota_bookings', id:o.id, name:o.guest_name||'Guest', quantity:o.quantity, email:o.guest_email||null, sentAt:o.meetup_sent_at??null, attendance:o.attendance_status })),
-                ]}
-                blockers={meetupIssues.filter(i => !i.startsWith('There are no confirmed guests'))}
-                palette={MEETUP_PALETTE}
-                onSent={() => { loadDetail(); onUpdate() }}
+                  ...bookings.map((b: any): DoorGuest => ({
+                    id: b.id, table: 'bookings', name: b.guest_name || b.guest_email || 'Guest', quantity: b.quantity,
+                    source: b.source || 'website', status: b.attendance_status, email: b.guest_email || null,
+                    phone: b.guest_whatsapp || b.guest_phone || null, ref: null, notes: b.notes || null,
+                    attendeeNames: [...(b.booking_attendees ?? [])].sort((x: any, y: any) => x.position - y.position).map((a: any) => a.full_name),
+                    arrived: peopleHere(b),
+                  })),
+                  ...otaBookings.map((o: any): DoorGuest => ({
+                    id: o.id, table: 'ota_bookings', name: o.guest_name || 'Guest', quantity: o.quantity, source: o.source,
+                    status: o.attendance_status, email: o.guest_email || null, phone: null, ref: null, notes: o.notes || null, attendeeNames: [],
+                    arrived: peopleHere(o),
+                  })),
+                ].sort((p, q) => p.name.trim().localeCompare(q.name.trim(), 'en', { sensitivity: 'base' }))}
+                theme={DOOR_THEME}
+                scanHref="/dashboard/checkin"
+                onChanged={loadDetail}
               />
             </div>
           </div>
-        </div>
+          <Fold title="Messages to guests & host" summary={meetupSummary} open={folds.msgs} onToggle={() => toggleFold('msgs')}>
+            {/* Actions */}
+            <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
+              <div style={{ display:'flex', gap:'8px' }}>
+                <button onClick={copyHostBrief} style={{ ...S.btn, ...S.btnGhost, flex:1 }}>
+                  {briefCopyState==='copied' ? '✓ Copied' : 'Copy Host Brief'}
+                </button>
+                <button onClick={downloadHostBrief} style={{ ...S.btn, ...S.btnGhost, flex:1 }}>Download .txt</button>
+              </div>
 
+              <button onClick={copyPreConfirmMessage} style={{ ...S.btn, ...S.btnGhost }}>
+                {preConfirmCopyState==='copied' ? '✓ Copied' : 'Copy Pre-confirmation Message'}
+              </button>
+
+              <div style={{ marginTop:'6px' }}>
+                <p style={{ ...S.label, marginBottom:'8px' }}>CONFIRMED MEETUP EMAIL</p>
+                <MeetupSender
+                  eventId={localEvent.id}
+                  nightName={localEvent.night_name}
+                  eventDate={event.event_date}
+                  guests={[
+                    ...bookings.map((b: Booking): MeetupGuest => ({ table:'bookings', id:b.id, name:b.guest_name||b.guest_email||'Guest', quantity:b.quantity, email:b.guest_email||null, sentAt:b.meetup_sent_at??null, attendance:b.attendance_status })),
+                    ...otaBookings.map((o): MeetupGuest => ({ table:'ota_bookings', id:o.id, name:o.guest_name||'Guest', quantity:o.quantity, email:o.guest_email||null, sentAt:o.meetup_sent_at??null, attendance:o.attendance_status })),
+                  ]}
+                  blockers={meetupIssues.filter(i => !i.startsWith('There are no confirmed guests'))}
+                  palette={MEETUP_PALETTE}
+                  onSent={() => { loadDetail(); onUpdate() }}
+                />
+              </div>
+            </div>
+          </Fold>
+        </>)}
+
+        {/* ── BOOKINGS: website or OTA, one list at a time ── */}
+        {tab === 'bookings' && (<>
+          <div role="tablist" style={{ display:'grid', gridTemplateColumns:'repeat(2, minmax(0, 1fr))', gap:'4px', background:'rgba(255,255,255,0.05)', padding:'4px', borderRadius:'10px', marginBottom:'12px' }}>
+            {([['web', `Website · ${webGuests}`], ['ota', `OTA / direct · ${otaGuests}`]] as const).map(([k, label]) => (
+              <button key={k} type="button" role="tab" aria-selected={bookingSource === k} onClick={() => setBookingSource(k)}
+                style={{ height:'36px', border:0, borderRadius:'8px', fontSize:'13px', fontWeight:600, cursor:'pointer', fontFamily:'Inter, sans-serif', background: bookingSource === k ? 'rgba(255,255,255,0.14)' : 'transparent', color: bookingSource === k ? '#fff' : 'rgba(255,255,255,0.7)' }}>{label}</button>
+            ))}
+          </div>
+          {bookingSource === 'web' && (<>
+          {/* Website bookings */}
+          <div style={{ ...S.card, marginBottom:'16px' }}>
+            {bookings.length === 0 && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No website bookings yet.</p>}
+            {bookings.map(b => (
+              <div key={b.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'12px', marginBottom:'12px' }}>
+                <div style={{ display:'flex', justifyContent:'space-between' }}>
+                  <div>
+                    <p style={{ fontWeight:600, fontSize:'14px', color:'#fff' }}>{b.guest_name||b.guest_email}</p>
+                    <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>
+                      {b.guest_email} · {b.guest_phone} · {b.quantity} ticket{b.quantity>1?'s':''}
+                      {b.promo_code && ` · ${b.promo_code}`}
+                    </p>
+                    {attendeeLine(b) && <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.6)', marginTop:'2px' }}>Guests: {attendeeLine(b)}</p>}
+                  </div>
+                  <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
+                    <p style={{ fontWeight:600, fontSize:'14px', color:'#fff', margin:0 }}>฿{b.total_paid.toLocaleString()}</p>
+                    <button title="Change number of guests" onClick={async () => {
+                      const n = prompt(`How many guests for ${b.guest_name || 'this booking'}? (now ${b.quantity}) — the amount paid doesn't change.`, String(b.quantity))
+                      if (n === null) return
+                      const reason = prompt('Reason (optional) — e.g. “+1 friend, paid cash on the night”') ?? ''
+                      const res = await fetch('/api/admin/booking-tickets', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ bookingId: b.id, quantity: Number(n), reason }) }).catch(() => null)
+                      const j = res ? await res.json().catch(() => ({})) : { error: 'Connection problem' }
+                      if (!res?.ok) alert(j.error || 'Could not save.')
+                      loadDetail()
+                    }} style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Guests</button>
+                    <a href={`/dashboard/booking/bookings/${b.id}`} title="Refund, move, propose a date or credit" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none' }}>Change</a>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          </>)}
+          {bookingSource === 'ota' && (<>
+          {/* OTA bookings */}
+          <div style={{ ...S.card, marginBottom:'16px' }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'16px' }}>
+              <p style={{ ...S.label, margin:0 }}>OTA / DIRECT BOOKINGS ({otaGuests} guests)</p>
+              <button onClick={() => { closeOtaForm(); setAddingOTA(true) }} style={{ ...S.btn, ...S.btnDanger, height:'30px', padding:'0 12px' }}>+ Add</button>
+            </div>
+            {addingOTA && (
+              <div style={{ background:'rgba(255,255,255,0.03)', borderRadius:'8px', padding:'16px', marginBottom:'16px' }}>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'10px', marginBottom:'10px' }}>
+                  <div>
+                    <label style={S.label}>SOURCE</label>
+                    <select value={otaForm.source} onChange={e => setOtaForm(f=>({...f,source:e.target.value}))} style={S.input}>
+                      {['klook','airbnb','getyourguide','viator','eventbrite','direct'].map(s=><option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={S.label}>GUEST NAME</label>
+                    <input value={otaForm.guest_name} onChange={e=>setOtaForm(f=>({...f,guest_name:e.target.value}))} style={S.input} placeholder="Name"/>
+                  </div>
+                  <div>
+                    <label style={S.label}>GUEST EMAIL (OPTIONAL)</label>
+                    <input value={otaForm.guest_email} onChange={e=>setOtaForm(f=>({...f,guest_email:e.target.value}))} style={S.input} placeholder="For confirmed-meetup email"/>
+                  </div>
+                  <div>
+                    <label style={S.label}>TICKETS</label>
+                    <input type="number" min="1" value={otaForm.quantity} onChange={e=>setOtaForm(f=>({...f,quantity:parseInt(e.target.value)}))} style={S.input}/>
+                  </div>
+                  <div>
+                    <label style={S.label}>TOTAL (฿)</label>
+                    <input type="number" value={otaForm.total_paid} onChange={e=>setOtaForm(f=>({...f,total_paid:e.target.value}))} style={S.input} placeholder="0"/>
+                  </div>
+                </div>
+                <div style={{ display:'flex', gap:'8px' }}>
+                  <button onClick={addOTA} disabled={savingForm!==null} style={{ ...S.btn, ...S.btnRed, opacity: savingForm ? 0.6 : 1 }}>{savingForm==='ota' ? 'Saving…' : editingOtaId ? 'Save changes' : 'Save'}</button>
+                  <button onClick={closeOtaForm} style={{ ...S.btn, ...S.btnGhost }}>Cancel</button>
+                </div>
+              </div>
+            )}
+            {otaBookings.length===0 && !addingOTA && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No OTA or direct bookings added.</p>}
+            {otaBookings.map(b => (
+              <div key={b.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px', borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'10px', marginBottom:'10px' }}>
+                <div>
+                  <p style={{ fontWeight:600, fontSize:'13px', color:'#fff' }}>{b.guest_name||'Guest'}</p>
+                  <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>{b.source} · {b.quantity} ticket{b.quantity>1?'s':''}</p>
+                </div>
+                <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
+                  <p style={{ fontWeight:600, fontSize:'13px', color:'#fff', margin:0 }}>฿{(b.total_paid||0).toLocaleString()}</p>
+                  <a href={`/dashboard/booking/ota_bookings/${b.id}`} title="Refund, move or propose a date" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none' }}>Change</a>
+                  <button onClick={() => startEditOTA(b)} title="Edit booking" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Edit</button>
+                  <button onClick={() => deleteOTABooking(b)} title="Remove booking" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', color:'#EA003A', borderColor:'rgba(234,0,58,0.35)' }}>Remove</button>
+                </div>
+              </div>
+            ))}
+          </div>
+          </>)}
+        </>)}
+
+        {/* ── MONEY: totals, expenses, host payment ── */}
+        {tab === 'money' && (<>
         {/* Revenue */}
         <div style={{ ...S.card, marginBottom:'16px' }}>
           <p style={{ ...S.label, marginBottom:'16px' }}>REVENUE</p>
@@ -910,139 +1066,88 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
           </div>
         </div>
 
-        {/* Website bookings */}
-        <div style={{ ...S.card, marginBottom:'16px' }}>
-          <p style={{ ...S.label, marginBottom:'16px' }}>WEBSITE BOOKINGS ({webGuests} guests)</p>
-          {bookings.length === 0 && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No website bookings yet.</p>}
-          {bookings.map(b => (
-            <div key={b.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'12px', marginBottom:'12px' }}>
-              <div style={{ display:'flex', justifyContent:'space-between' }}>
+          <Fold title="Expenses" summary={`${expenses.length} item${expenses.length===1?'':'s'} · ฿${totalExp.toLocaleString()}`} open={folds.exp} onToggle={() => toggleFold('exp')}>
+          {/* Expenses */}
+          <div>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'16px' }}>
+              <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.55)', margin:0 }}>Van, drinks, cover charge and extras for this night.</p>
+              <button onClick={()=>{ closeExpForm(); setAddingExp(true) }} style={{ ...S.btn, ...S.btnDanger, height:'30px', padding:'0 12px' }}>+ Add</button>
+            </div>
+            {addingExp && (
+              <div style={{ background:'rgba(255,255,255,0.03)', borderRadius:'8px', padding:'16px', marginBottom:'16px' }}>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'10px', marginBottom:'10px' }}>
+                  <div>
+                    <label style={S.label}>CATEGORY</label>
+                    <select value={expForm.category} onChange={e=>setExpForm(f=>({...f,category:e.target.value}))} style={S.input}>
+                      {['van','host_pay','drinks','cover_charge','extra'].map(c=><option key={c} value={c}>{c.replace('_',' ')}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={S.label}>AMOUNT (฿)</label>
+                    <input type="number" value={expForm.amount} onChange={e=>setExpForm(f=>({...f,amount:e.target.value}))} style={S.input} placeholder="0"/>
+                  </div>
+                  <div style={{ gridColumn:'1/-1' }}>
+                    <label style={S.label}>DESCRIPTION</label>
+                    <input value={expForm.description} onChange={e=>setExpForm(f=>({...f,description:e.target.value}))} style={S.input} placeholder="Optional note"/>
+                  </div>
+                </div>
+                <div style={{ display:'flex', gap:'8px' }}>
+                  <button onClick={addExpense} disabled={savingForm!==null} style={{ ...S.btn, ...S.btnRed, opacity: savingForm ? 0.6 : 1 }}>{savingForm==='exp' ? 'Saving…' : editingExpId ? 'Save changes' : 'Save'}</button>
+                  <button onClick={closeExpForm} style={{ ...S.btn, ...S.btnGhost }}>Cancel</button>
+                </div>
+              </div>
+            )}
+            {expenses.length===0 && !addingExp && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No expenses logged.</p>}
+            {expenses.map(e => (
+              <div key={e.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px', borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'10px', marginBottom:'10px' }}>
                 <div>
-                  <p style={{ fontWeight:600, fontSize:'14px', color:'#fff' }}>{b.guest_name||b.guest_email}</p>
-                  <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>
-                    {b.guest_email} · {b.guest_phone} · {b.quantity} ticket{b.quantity>1?'s':''}
-                    {b.promo_code && ` · ${b.promo_code}`}
-                  </p>
-                  {attendeeLine(b) && <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.6)', marginTop:'2px' }}>Guests: {attendeeLine(b)}</p>}
+                  <p style={{ fontWeight:600, fontSize:'13px', color:'#fff', textTransform:'capitalize' }}>{e.category.replace('_',' ')}</p>
+                  {e.description && <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>{e.description}</p>}
                 </div>
                 <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
-                  <p style={{ fontWeight:600, fontSize:'14px', color:'#fff', margin:0 }}>฿{b.total_paid.toLocaleString()}</p>
-                  <button title="Change number of guests" onClick={async () => {
-                    const n = prompt(`How many guests for ${b.guest_name || 'this booking'}? (now ${b.quantity}) — the amount paid doesn't change.`, String(b.quantity))
-                    if (n === null) return
-                    const reason = prompt('Reason (optional) — e.g. “+1 friend, paid cash on the night”') ?? ''
-                    const res = await fetch('/api/admin/booking-tickets', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ bookingId: b.id, quantity: Number(n), reason }) }).catch(() => null)
-                    const j = res ? await res.json().catch(() => ({})) : { error: 'Connection problem' }
-                    if (!res?.ok) alert(j.error || 'Could not save.')
-                    loadDetail()
-                  }} style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Guests</button>
-                  <a href={`/dashboard/booking/bookings/${b.id}`} title="Refund, move, propose a date or credit" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none' }}>Change</a>
+                  <p style={{ fontWeight:600, fontSize:'13px', color:'#EA003A', margin:0 }}>฿{e.amount.toLocaleString()}</p>
+                  <button onClick={() => startEditExpense(e)} title="Edit expense" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Edit</button>
+                  <button onClick={() => deleteExpense(e)} title="Delete expense" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', color:'#EA003A', borderColor:'rgba(234,0,58,0.35)' }}>Delete</button>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
-
-        {/* OTA bookings */}
-        <div style={{ ...S.card, marginBottom:'16px' }}>
-          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'16px' }}>
-            <p style={{ ...S.label, margin:0 }}>OTA / DIRECT BOOKINGS ({otaGuests} guests)</p>
-            <button onClick={() => { closeOtaForm(); setAddingOTA(true) }} style={{ ...S.btn, ...S.btnDanger, height:'30px', padding:'0 12px' }}>+ Add</button>
+            ))}
           </div>
-          {addingOTA && (
-            <div style={{ background:'rgba(255,255,255,0.03)', borderRadius:'8px', padding:'16px', marginBottom:'16px' }}>
-              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'10px', marginBottom:'10px' }}>
-                <div>
-                  <label style={S.label}>SOURCE</label>
-                  <select value={otaForm.source} onChange={e => setOtaForm(f=>({...f,source:e.target.value}))} style={S.input}>
-                    {['klook','airbnb','getyourguide','viator','eventbrite','direct'].map(s=><option key={s} value={s}>{s}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={S.label}>GUEST NAME</label>
-                  <input value={otaForm.guest_name} onChange={e=>setOtaForm(f=>({...f,guest_name:e.target.value}))} style={S.input} placeholder="Name"/>
-                </div>
-                <div>
-                  <label style={S.label}>GUEST EMAIL (OPTIONAL)</label>
-                  <input value={otaForm.guest_email} onChange={e=>setOtaForm(f=>({...f,guest_email:e.target.value}))} style={S.input} placeholder="For confirmed-meetup email"/>
-                </div>
-                <div>
-                  <label style={S.label}>TICKETS</label>
-                  <input type="number" min="1" value={otaForm.quantity} onChange={e=>setOtaForm(f=>({...f,quantity:parseInt(e.target.value)}))} style={S.input}/>
-                </div>
-                <div>
-                  <label style={S.label}>TOTAL (฿)</label>
-                  <input type="number" value={otaForm.total_paid} onChange={e=>setOtaForm(f=>({...f,total_paid:e.target.value}))} style={S.input} placeholder="0"/>
-                </div>
-              </div>
-              <div style={{ display:'flex', gap:'8px' }}>
-                <button onClick={addOTA} disabled={savingForm!==null} style={{ ...S.btn, ...S.btnRed, opacity: savingForm ? 0.6 : 1 }}>{savingForm==='ota' ? 'Saving…' : editingOtaId ? 'Save changes' : 'Save'}</button>
-                <button onClick={closeOtaForm} style={{ ...S.btn, ...S.btnGhost }}>Cancel</button>
-              </div>
-            </div>
-          )}
-          {otaBookings.length===0 && !addingOTA && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No OTA or direct bookings added.</p>}
-          {otaBookings.map(b => (
-            <div key={b.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px', borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'10px', marginBottom:'10px' }}>
-              <div>
-                <p style={{ fontWeight:600, fontSize:'13px', color:'#fff' }}>{b.guest_name||'Guest'}</p>
-                <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>{b.source} · {b.quantity} ticket{b.quantity>1?'s':''}</p>
-              </div>
-              <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
-                <p style={{ fontWeight:600, fontSize:'13px', color:'#fff', margin:0 }}>฿{(b.total_paid||0).toLocaleString()}</p>
-                <a href={`/dashboard/booking/ota_bookings/${b.id}`} title="Refund, move or propose a date" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', display:'inline-flex', alignItems:'center', textDecoration:'none' }}>Change</a>
-                <button onClick={() => startEditOTA(b)} title="Edit booking" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Edit</button>
-                <button onClick={() => deleteOTABooking(b)} title="Remove booking" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', color:'#EA003A', borderColor:'rgba(234,0,58,0.35)' }}>Remove</button>
-              </div>
-            </div>
-          ))}
-        </div>
+          </Fold>
 
-        {/* Expenses */}
-        <div style={{ ...S.card, marginBottom:'40px' }}>
-          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'16px' }}>
-            <p style={{ ...S.label, margin:0 }}>EXPENSES (฿{totalExp.toLocaleString()})</p>
-            <button onClick={()=>{ closeExpForm(); setAddingExp(true) }} style={{ ...S.btn, ...S.btnDanger, height:'30px', padding:'0 12px' }}>+ Add</button>
-          </div>
-          {addingExp && (
-            <div style={{ background:'rgba(255,255,255,0.03)', borderRadius:'8px', padding:'16px', marginBottom:'16px' }}>
-              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'10px', marginBottom:'10px' }}>
-                <div>
-                  <label style={S.label}>CATEGORY</label>
-                  <select value={expForm.category} onChange={e=>setExpForm(f=>({...f,category:e.target.value}))} style={S.input}>
-                    {['van','host_pay','drinks','cover_charge','extra'].map(c=><option key={c} value={c}>{c.replace('_',' ')}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={S.label}>AMOUNT (฿)</label>
-                  <input type="number" value={expForm.amount} onChange={e=>setExpForm(f=>({...f,amount:e.target.value}))} style={S.input} placeholder="0"/>
-                </div>
-                <div style={{ gridColumn:'1/-1' }}>
-                  <label style={S.label}>DESCRIPTION</label>
-                  <input value={expForm.description} onChange={e=>setExpForm(f=>({...f,description:e.target.value}))} style={S.input} placeholder="Optional note"/>
-                </div>
+          <Fold title="Host payment" summary={localEvent.host_payment_status} summaryColor={localEvent.host_payment_status === 'Paid' ? '#6EE7B7' : '#FCD34D'} open={folds.hostPay} onToggle={() => toggleFold('hostPay')}>
+            {/* Host fee */}
+            <div>
+                          <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginBottom:'10px' }}>
+                Suggested fee for {checkedInGuests} checked-in guest{checkedInGuests!==1?'s':''}: <strong style={{color:'#fff'}}>฿{suggestedFee.toLocaleString()}</strong>
+              </p>
+              <div style={{ display:'flex', gap:'8px', marginBottom:'10px' }}>
+                <input type="number" value={hostFeeInput} onChange={e=>setHostFeeInput(e.target.value)} onBlur={saveHostFee} style={{...S.input, flex:1}} placeholder="Final fee (฿)"/>
+                <button onClick={() => useSuggestedFee(suggestedFee)} style={{ ...S.btn, ...S.btnGhost, whiteSpace:'nowrap' }}>Use suggested</button>
               </div>
-              <div style={{ display:'flex', gap:'8px' }}>
-                <button onClick={addExpense} disabled={savingForm!==null} style={{ ...S.btn, ...S.btnRed, opacity: savingForm ? 0.6 : 1 }}>{savingForm==='exp' ? 'Saving…' : editingExpId ? 'Save changes' : 'Save'}</button>
-                <button onClick={closeExpForm} style={{ ...S.btn, ...S.btnGhost }}>Cancel</button>
+              <div style={{ display:'flex', gap:'8px', alignItems:'center' }}>
+                <select value={localEvent.host_payment_status} onChange={e => saveOpsField({ host_payment_status: e.target.value })} style={{...S.input, flex:1}}>
+                  <option value="Not calculated">Not calculated</option>
+                  <option value="Calculated">Calculated</option>
+                  <option value="Paid">Paid</option>
+                </select>
               </div>
+              {localEvent.host_payment_status !== 'Paid' && (
+                <div style={{ marginTop:'12px', paddingTop:'12px', borderTop:'1px solid rgba(255,255,255,0.08)' }}>
+                  <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginBottom:'8px' }}>Pay host: fee above + this night's van and drinks, saved in one step.</p>
+                  <div style={{ display:'flex', gap:'8px', marginBottom:'8px' }}>
+                    <input type="number" min={0} value={payVan} onChange={e=>setPayVan(e.target.value)} style={{...S.input, flex:1}} placeholder="Van / taxi (฿)"/>
+                    <input type="number" min={0} value={payDrinks} onChange={e=>setPayDrinks(e.target.value)} style={{...S.input, flex:1}} placeholder="Drinks (฿)"/>
+                  </div>
+                  <label style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', color:'rgba(255,255,255,0.7)', marginBottom:'10px', cursor:'pointer' }}>
+                    <input type="checkbox" checked={payPersonal} onChange={e=>setPayPersonal(e.target.checked)}/>
+                    Paid on personal card (I hosted / paid the van myself)
+                  </label>
+                  <button onClick={() => markHostPaid(suggestedFee)} style={{ ...S.btn, ...S.btnRed, width:'100%' }}>Pay host</button>
+                </div>
+              )}
             </div>
-          )}
-          {expenses.length===0 && !addingExp && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No expenses logged.</p>}
-          {expenses.map(e => (
-            <div key={e.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px', borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'10px', marginBottom:'10px' }}>
-              <div>
-                <p style={{ fontWeight:600, fontSize:'13px', color:'#fff', textTransform:'capitalize' }}>{e.category.replace('_',' ')}</p>
-                {e.description && <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>{e.description}</p>}
-              </div>
-              <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
-                <p style={{ fontWeight:600, fontSize:'13px', color:'#EA003A', margin:0 }}>฿{e.amount.toLocaleString()}</p>
-                <button onClick={() => startEditExpense(e)} title="Edit expense" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px' }}>Edit</button>
-                <button onClick={() => deleteExpense(e)} title="Delete expense" style={{ ...S.btn, ...S.btnGhost, height:'30px', padding:'0 10px', fontSize:'12px', color:'#EA003A', borderColor:'rgba(234,0,58,0.35)' }}>Delete</button>
-              </div>
-            </div>
-          ))}
-        </div>
+          </Fold>
+        </>)}
       </div>
 
       {confirmModal && (
