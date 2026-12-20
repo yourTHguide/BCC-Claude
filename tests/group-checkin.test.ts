@@ -65,3 +65,10 @@ test('next morning: nobody-checked-in bookings become no-show only where check-i
   assert.equal(db.tables.bookings.find((b) => b.id === 'b3')!.attendance_status, 'checked_in', '2 of 3 stays')
   assert.equal(db.tables.bookings.find((b) => b.id === 'other')!.attendance_status, 'expected', 'night without check-in left alone')
 })
+
+test('door list leaves out bookings cancelled and refunded (e.g. in Bókun)', async () => {
+  db.insertRow('ota_bookings', { id: 'o3', event_date: '2026-12-05', night_slug: 'tgif', guest_name: 'Gone', quantity: 6, attendance_status: 'expected', source: 'airbnb', booking_status: 'refunded' })
+  db.insertRow('ota_bookings', { id: 'o4', event_date: '2026-12-05', night_slug: 'tgif', guest_name: 'Owed', quantity: 1, attendance_status: 'expected', source: 'viator', booking_status: 'didnt_happen_refund_owed' })
+  const { guests } = await loadDoorGuests(db, '2026-12-05', 'tgif')
+  assert.deepEqual(guests.map((g) => g.name).sort(), ['Dee', 'Sarah'])
+})

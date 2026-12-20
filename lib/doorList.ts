@@ -31,18 +31,22 @@ export async function loadDoorGuests(
     supabase
       .from('bookings')
       .select(
-        'id, product_id, guest_name, guest_email, guest_phone, guest_whatsapp, quantity, source, attendance_status, arrived_count, ticket_token, notes, booking_attendees(full_name, position)'
+        'id, product_id, guest_name, guest_email, guest_phone, guest_whatsapp, quantity, source, attendance_status, arrived_count, ticket_token, notes, booking_status, booking_attendees(full_name, position)'
       )
       .eq('event_date', eventDate)
       .eq('night_slug', nightSlug)
       .eq('status', 'confirmed'),
     supabase
       .from('ota_bookings')
-      .select('id, guest_name, guest_email, quantity, source, attendance_status, arrived_count, notes')
+      .select('id, guest_name, guest_email, quantity, source, attendance_status, arrived_count, notes, booking_status')
       .eq('event_date', eventDate)
       .eq('night_slug', nightSlug),
   ])
   if (b.error || o.error) return { guests: [], error: b.error || o.error }
+  // Refunded or refund-owed bookings (e.g. cancelled in Bókun) never come to the door.
+  const here = (x: any) => x.booking_status !== 'refunded' && x.booking_status !== 'didnt_happen_refund_owed'
+  b.data = (b.data ?? []).filter(here) as any
+  o.data = (o.data ?? []).filter(here) as any
 
   const productIds = Array.from(new Set((b.data ?? []).map((x: any) => x.product_id).filter(Boolean)))
   const slugById = new Map<string, string>()
