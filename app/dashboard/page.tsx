@@ -140,6 +140,34 @@ function CheckinCount({ rows }: { rows: { contact?: GuestContact }[] }) {
   return <p style={{ fontSize:'12px', color: done === rows.length ? '#4ade80' : 'rgba(255,255,255,0.55)', margin:'0 0 12px' }}>Online check-in: {done} of {rows.length} booking{rows.length === 1 ? '' : 's'}</p>
 }
 
+interface CancelledRow { table: 'bookings' | 'ota_bookings'; id: string; name: string; quantity: number; source: string; totalPaid: number; label: string; ref: string | null; notes: string | null }
+
+// Refunded / cancelled bookings: shown for the record, never counted.
+function CancelledList({ rows }: { rows: CancelledRow[] }) {
+  const [open, setOpen] = useState(false)
+  if (!rows.length) return null
+  const people = rows.reduce((n, r) => n + r.quantity, 0)
+  return (
+    <div style={{ marginTop:'4px', borderTop:'1px solid rgba(255,255,255,0.08)', paddingTop:'10px' }}>
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+        style={{ width:'100%', minHeight:'36px', display:'flex', justifyContent:'space-between', alignItems:'center', background:'transparent', border:0, color:'rgba(255,255,255,0.7)', fontSize:'12px', fontWeight:600, cursor:'pointer', padding:0, fontFamily:'Inter, sans-serif' }}>
+        <span>CANCELLED · {rows.length} booking{rows.length === 1 ? '' : 's'} ({people} guest{people === 1 ? '' : 's'}) · not counted</span>
+        <span>{open ? 'Hide' : 'Show'}</span>
+      </button>
+      {open && rows.map(r => (
+        <div key={`${r.table}:${r.id}`} style={{ display:'flex', justifyContent:'space-between', gap:'8px', padding:'8px 0', borderTop:'1px solid rgba(255,255,255,0.05)', fontSize:'12px', color:'rgba(255,255,255,0.6)' }}>
+          <div style={{ minWidth:0 }}>
+            <p style={{ margin:0, fontSize:'13px', color:'rgba(255,255,255,0.75)', textDecoration:'line-through' }}>{r.name}</p>
+            <p style={{ margin:'2px 0 0' }}>{r.source} · {r.quantity} ticket{r.quantity === 1 ? '' : 's'}{r.ref ? ` · ${r.ref}` : ''}</p>
+            <span style={{ display:'inline-block', marginTop:'4px', padding:'2px 8px', borderRadius:'999px', fontSize:'11px', fontWeight:600, background:'rgba(234,0,58,0.14)', color:'#FDA4AF' }}>{r.label}</span>
+          </div>
+          <a href={`/dashboard/booking/${r.table}/${r.id}`} style={{ alignSelf:'center', color:'rgba(255,255,255,0.7)', fontSize:'12px' }}>Open</a>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 interface Expense {
   id: string
   category: string
@@ -236,6 +264,7 @@ function Fold({ title, summary, summaryColor, open, onToggle, children }: { titl
 function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () => void, onUpdate: () => void }) {
   const [bookings, setBookings] = useState<Booking[]>([])
   const [otaBookings, setOtaBookings] = useState<OTABooking[]>([])
+  const [cancelledRows, setCancelledRows] = useState<CancelledRow[]>([])
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [addingOTA, setAddingOTA] = useState(false)
   const [addingExp, setAddingExp] = useState(false)
@@ -331,6 +360,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
     const data = await res.json().catch(() => ({} as any))
     setBookings(data.bookings || [])
     setOtaBookings(data.otaBookings || [])
+    setCancelledRows(data.cancelled || [])
     setExpenses(data.expenses || [])
     setDetailLoadedId(event.id)
   }
@@ -1020,6 +1050,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
                 </div>
               </div>
             ))}
+            <CancelledList rows={cancelledRows.filter(r => r.table === 'bookings')} />
           </div>
           </>)}
           {bookingSource === 'ota' && (<>
@@ -1078,6 +1109,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
                 </div>
               </div>
             ))}
+            <CancelledList rows={cancelledRows.filter(r => r.table === 'ota_bookings')} />
           </div>
           </>)}
         </>)}
