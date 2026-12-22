@@ -244,7 +244,7 @@ type PanelTab = 'plan' | 'bookings' | 'money' | 'review'
 const PANEL_TABS: [PanelTab, string][] = [['plan', 'Plan'], ['bookings', 'Bookings'], ['money', 'Money'], ['review', 'Review']]
 let lastPanelTab: PanelTab = 'plan'
 // Set by a link (e.g. from Mission Control): which booking to highlight when the panel opens.
-let panelFocus: { booking?: string } = {}
+let panelFocus: { booking?: string; tab?: PanelTab } = {}
 // The 3 statuses you choose; Cancelled is a separate link, Reviewed comes from the Review tab.
 const STATUS_BUTTONS: [string, string][] = [['Pending', 'Pending'], ['Operation Confirmed', 'Confirmed'], ['Completed', 'Completed']]
 const statusOn = (cur: string, v: string) => v === 'Pending' ? (cur === 'Pending' || cur === 'Pre-confirmation' || !cur) : v === 'Completed' ? (cur === 'Completed' || cur === 'Reviewed') : cur === v
@@ -273,7 +273,8 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
   const [otaBookings, setOtaBookings] = useState<OTABooking[]>([])
   const [cancelledRows, setCancelledRows] = useState<CancelledRow[]>([])
   const [answers, setAnswers] = useState<Answer[]>([])
-  const [focusId] = useState<string | undefined>(() => { const f = panelFocus.booking; panelFocus = {}; return f })
+  const [focus] = useState(() => { const f = panelFocus; panelFocus = {}; return f })
+  const focusId = focus.booking
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [addingOTA, setAddingOTA] = useState(false)
   const [addingExp, setAddingExp] = useState(false)
@@ -300,7 +301,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
 
   // ── Panel layout (Dec 2026): four tabs, fold-down sections ──
   // The tab you were on stays when you open another night.
-  const [tab, setTab] = useState<PanelTab>(() => lastPanelTab)
+  const [tab, setTab] = useState<PanelTab>(() => focus.tab ?? lastPanelTab)
   useEffect(() => { lastPanelTab = tab }, [tab])
   const [bookingSource, setBookingSource] = useState<'web'|'ota'>('ota')
   const routeMissing = !event.meet_up_location || !event.whatsapp_group_link || !event.venue_route?.venue1
@@ -1286,6 +1287,7 @@ export default function Dashboard() {
     if (night) {
       const bk = q.get('booking')
       if (bk) panelFocus.booking = bk
+      if (t === 'plan' || t === 'bookings' || t === 'money' || t === 'review') panelFocus.tab = t
       setActiveTab('calendar')
       setOpenNightId(night)
       if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) { setCalYear(Number(date.slice(0, 4))); setCalMonth(Number(date.slice(5, 7)) - 1) }
@@ -1655,7 +1657,7 @@ export default function Dashboard() {
       {/* Day panel */}
       {selectedEvent && activeTab==='calendar' && (
         <DayPanel
-          key={selectedEvent.id + (searchKey.includes('booking=') ? searchKey : '')}
+          key={selectedEvent.id + (/booking=|tab=review/.test(searchKey) ? searchKey : '')}
           event={selectedEvent}
           onClose={() => setSelectedEvent(null)}
           onUpdate={loadEvents}

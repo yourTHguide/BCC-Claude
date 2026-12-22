@@ -37,22 +37,26 @@ beforeEach(() => {
 test('to do: tonight short (after 6 PM), host expense, report in, guest choice — each clears once done', async () => {
   db.insertRow('host_expenses', { event_id: 'p1', host_user_id: 'jj', host_name: 'JJ', category: 'taxi', amount: 300, status: 'pending' })
   db.insertRow('host_reports', { event_id: 'p1', host_user_id: 'jj', host_name: 'JJ', status: 'submitted', fee_thb: null, paid_at: null, incidents: [{ type: 'medical', what: 'x' }] })
-  db.insertRow('booking_options', { booking_id: 'b1', event_id: 't1', reason: 'night_short', token: 'tk', status: 'chosen', choice: 'refund', sent_at: NOW.toISOString() })
+  db.insertRow('booking_options', { id: 'o1', booking_id: 'b1', event_id: 't1', reason: 'night_short', token: 'tk', status: 'chosen', choice: 'refund', sent_at: NOW.toISOString() })
 
   let d = await buildMissionControl(db as any, NOW)
   const ids = d.todo.map((t) => t.id)
-  for (const id of ['go-t1', 'inc-p1', 'opt-t1', 'exp-p1', 'fee-p1-jj']) assert.ok(ids.includes(id), `${id} in ${ids}`)
+  for (const id of ['go-t1', 'inc-p1', 'opt-o1', 'exp-p1', 'fee-p1-jj', 'review-p1']) assert.ok(ids.includes(id), `${id} in ${ids}`)
+  const opt = d.todo.find((t) => t.id === 'opt-o1')!
+  assert.match(opt.title, /wants a refund/i, 'one line per guest, with their answer')
+  assert.match(opt.href, /tab=bookings&booking=b1$/, 'opens that booking')
   assert.deepEqual(d.todo.slice(0, 2).map((t) => t.level), ['red', 'red'], 'urgent first')
   assert.equal(d.todo.find((t) => t.id === 'go-t1')!.href, '/dashboard/tonight/t1')
 
   // Done: expense approved, fee set, option resolved, tonight has 5.
   db.tables.host_expenses[0].status = 'approved'
   past.host_fee_final = 1500; past.host_payment_status = 'Calculated'
-  db.tables.booking_options[0].status = 'resolved'
+  Object.assign(db.tables.booking_options[0], { status: 'resolved', resolution: 'refunded', resolved_at: NOW.toISOString() })
   db.insertRow('bookings', { id: 'b3', event_date: today, night_slug: 'tgif', status: 'confirmed', quantity: 2, total_paid: 2400, created_at: '2026-11-02T00:00:00Z' })
   d = await buildMissionControl(db as any, NOW)
   const after = d.todo.map((t) => t.id)
-  for (const id of ['go-t1', 'opt-t1', 'exp-p1', 'fee-p1-jj']) assert.ok(!after.includes(id), `${id} cleared`)
+  for (const id of ['go-t1', 'opt-o1', 'exp-p1', 'fee-p1-jj']) assert.ok(!after.includes(id), `${id} cleared`)
+  assert.deepEqual(d.answersDone.map((a) => a.id), ['done-o1'], 'a settled answer stays visible as done')
   assert.ok(after.includes('pay-p1-jj'), 'now ready to pay')
   assert.match(d.todo.find((t) => t.id === 'pay-p1-jj')!.title, /Pay JJ ฿1,800/)
   past.host_payment_status = 'Paid'
