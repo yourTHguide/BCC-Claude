@@ -18,6 +18,7 @@ const REASON: Record<string, string> = {
   night_short: 'Not enough guests booked this night to run it, so we can’t go ahead. Sorry about that!',
   van2_short: 'Your van didn’t reach the 4 guests it needs, so it won’t run — and the other van(s) are full. Sorry about that!',
   date_proposal: 'We’re sorry — we need to move this night.',
+  owner_choice: 'We’re sorry — we need to change this booking.',
 }
 
 
@@ -100,6 +101,11 @@ export default function MyBookingPage({ params }: { params: { token: string } })
                   </>
                 )}
               </div>
+            ) : d.reason === 'owner_choice' && !done ? (
+              <GuestChoice d={d} token={params.token} onSaved={async (moved) => {
+                if (moved) { const r2 = await fetch(`/api/my-booking/${params.token}`, { cache: 'no-store' }).catch(() => null); if (r2?.ok) setD(await r2.json()) }
+                else setDone(true)
+              }} />
             ) : done ? (
               <div style={card}>
                 <b>Thanks — we’ve got your choice.</b>
@@ -164,5 +170,96 @@ export default function MyBookingPage({ params }: { params: { token: string } })
         </p>
       </div>
     </main>
+  )
+}
+
+// "Let the guest choose" link (owner, 21 Dec 2026): one decision per screen.
+// The suggested night first, then the other options the team allowed; each
+// asks once to confirm. Credit, or a night on sale, is done at once.
+const big = (primary: boolean): React.CSSProperties => ({ display: 'block', width: '100%', textAlign: 'left', padding: '16px', borderRadius: '14px', marginBottom: '10px', cursor: 'pointer', color: '#fff', fontFamily: 'inherit',
+  background: primary ? 'linear-gradient(135deg,#EA003A,#820065)' : 'rgba(255,255,255,0.04)', border: primary ? 'none' : '1px solid rgba(255,255,255,0.16)' })
+const mainBtn: React.CSSProperties = { width: '100%', height: '52px', marginTop: '6px', borderRadius: '12px', border: 'none', background: 'linear-gradient(135deg,#EA003A,#820065)', color: '#fff', fontWeight: 700, fontSize: '15px', cursor: 'pointer' }
+const linkBtn: React.CSSProperties = { display: 'block', margin: '12px auto 0', background: 'none', border: 'none', color: 'rgba(255,255,255,0.7)', textDecoration: 'underline', cursor: 'pointer', fontSize: '14px', fontFamily: 'inherit' }
+
+function GuestChoice({ d, token, onSaved }: { d: any; token: string; onSaved: (done: boolean) => void }) {
+  type Step = 'menu' | 'accept' | 'pick' | 'credit' | 'refund'
+  const [step, setStep] = useState<Step>('menu')
+  const [night, setNight] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const allowed: string[] = d.allowed ?? []
+  const total = baht(d.booking.totalPaid)
+  const picked = d.dates?.find((y: any) => y.date === night)
+
+  async function send(body: object) {
+    setBusy(true); setError('')
+    const r = await fetch(`/api/my-booking/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
+    const j = r ? await r.json().catch(() => ({})) : { error: 'Connection problem. Please try again.' }
+    setBusy(false)
+    if (!r?.ok) return setError(j.error || 'Could not save.')
+    onSaved(!!j.done)
+  }
+  const back = <button type="button" onClick={() => { setStep('menu'); setError('') }} style={linkBtn}>← Back to the options</button>
+  const err = error && <p role="alert" style={{ color: '#FCA5A5', fontSize: '14px' }}>{error}</p>
+
+  if (step === 'accept' && d.proposed) return (
+    <div style={card}>
+      <b style={{ fontSize: '17px' }}>Move to {pretty(d.proposed.date)}?</b>
+      <p style={{ fontSize: '14px', margin: '8px 0 12px', color: 'rgba(255,255,255,0.75)' }}>{d.proposed.nightName} · same {d.booking.quantity} ticket{d.booking.quantity === 1 ? '' : 's'}. {d.proposed.onSale ? 'You’re moved straight away and your new ticket comes by email.' : 'We’ll confirm by email shortly.'}</p>
+      {err}<button onClick={() => send({ choice: 'accept' })} disabled={busy} style={{ ...mainBtn, opacity: busy ? 0.5 : 1 }}>{busy ? 'Saving…' : 'Yes, move me'}</button>{back}
+    </div>
+  )
+  if (step === 'pick') return (
+    <div style={card}>
+      <b style={{ fontSize: '17px' }}>Pick another night</b>
+      <MoveCalendar dates={d.dates} value={night} onPick={setNight} />
+      {picked && <p style={{ fontSize: '14px', margin: '10px 0 0' }}><b>{pretty(night)}</b> · {picked.nightName} <span style={{ color: 'rgba(255,255,255,0.6)' }}>{picked.onSale ? '— you’re moved straight away' : '— we’ll confirm by email'}</span></p>}
+      <label style={{ display: 'block', fontSize: '13px', color: 'rgba(255,255,255,0.7)', marginTop: '12px' }}>None of these work? Tell us what suits you
+        <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="e.g. any Saturday in January" style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '6px', borderRadius: '10px', padding: '10px', background: 'rgba(255,255,255,0.07)', color: '#fff', border: '1px solid rgba(255,255,255,0.15)', fontSize: '14px', fontFamily: 'inherit' }} />
+      </label>
+      {err}<button onClick={() => send({ choice: 'move', preferredDate: night || null, note })} disabled={busy || (!night && note.trim().length < 3)} style={{ ...mainBtn, opacity: busy || (!night && note.trim().length < 3) ? 0.5 : 1 }}>
+        {busy ? 'Saving…' : night ? 'Move me to this night' : 'Send my preference'}</button>{back}
+    </div>
+  )
+  if (step === 'credit') return (
+    <div style={card}>
+      <b style={{ fontSize: '17px' }}>Keep {total} as credit?</b>
+      <p style={{ fontSize: '14px', margin: '8px 0 12px', color: 'rgba(255,255,255,0.75)' }}>For any future night within 12 months. Still refundable any time before you use it.</p>
+      {err}<button onClick={() => send({ choice: 'credit' })} disabled={busy} style={{ ...mainBtn, opacity: busy ? 0.5 : 1 }}>{busy ? 'Saving…' : 'Yes, keep it as credit'}</button>{back}
+    </div>
+  )
+  if (step === 'refund') return (
+    <div style={card}>
+      <b style={{ fontSize: '17px' }}>Cancel and get {total} back?</b>
+      <p style={{ fontSize: '14px', margin: '8px 0 12px', color: 'rgba(255,255,255,0.75)' }}>We’ll confirm and send the refund to your card. It can take a few days to show.</p>
+      {err}<button onClick={() => send({ choice: 'refund' })} disabled={busy} style={{ ...mainBtn, opacity: busy ? 0.5 : 1 }}>{busy ? 'Saving…' : 'Yes, cancel & refund'}</button>{back}
+    </div>
+  )
+  return (
+    <>
+      {d.message && <div style={card}><p style={{ fontSize: '14px', margin: 0, whiteSpace: 'pre-wrap' }}>{d.message}</p></div>}
+      {allowed.includes('move') && d.proposed && (
+        <button type="button" onClick={() => setStep('accept')} style={big(true)}>
+          <span style={{ display: 'block', fontSize: '12px', letterSpacing: '0.12em', textTransform: 'uppercase', opacity: 0.85, fontWeight: 600 }}>Our suggestion</span>
+          <b style={{ display: 'block', fontSize: '19px', marginTop: '4px' }}>Keep your night on {pretty(d.proposed.date)}</b>
+          <span style={{ fontSize: '14px', opacity: 0.85 }}>{d.proposed.nightName}</span>
+        </button>
+      )}
+      <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.75)', margin: '6px 0 10px' }}>{d.proposed && allowed.includes('move') ? 'Or choose:' : 'What would you like to do?'}</p>
+      {allowed.includes('move') && (
+        <button type="button" onClick={() => setStep('pick')} style={big(false)}><b style={{ fontSize: '15px' }}>{d.proposed ? 'Pick another night' : 'Move to another night'}</b>
+          <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.6)', marginTop: '2px' }}>Nights on sale move you straight away.</div></button>
+      )}
+      {allowed.includes('credit') && (
+        <button type="button" onClick={() => setStep('credit')} style={big(false)}><b style={{ fontSize: '15px' }}>Keep it as credit</b>
+          <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.6)', marginTop: '2px' }}>{total} for any night within 12 months.</div></button>
+      )}
+      {allowed.includes('refund') && (
+        <button type="button" onClick={() => setStep('refund')} style={big(false)}><b style={{ fontSize: '15px' }}>Cancel &amp; refund</b>
+          <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.6)', marginTop: '2px' }}>{total} back to your card.</div></button>
+      )}
+      <p style={{ fontSize: '12px', color: 'rgba(255,255,255,0.5)', marginTop: '10px' }}>No answer within 48 hours? We’ll keep it as credit for you — still refundable any time before you use it.</p>
+    </>
   )
 }

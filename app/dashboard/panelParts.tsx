@@ -1,8 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import type { Answer } from '@/lib/nightAnswers'
-import { shortDate } from '@/lib/nightAnswers'
+import type { Answer } from '@/lib/nightAnswerFlags'
+import { shortDate } from '@/lib/nightAnswerFlags'
 
 // Pieces of the calendar night panel (Plan, Bookings and Review tabs).
 

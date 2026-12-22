@@ -8,7 +8,7 @@ import OperationsSheet, { type OperationsPalette } from '@/components/operations
 import MeetupSender, { type MeetupPalette, type MeetupGuest } from '@/components/operations/MeetupSender'
 import { peopleHere } from '@/lib/arrivals'
 import { AnswersCard, Chip, attendanceOf, useReview, reportsIn, ReviewTab } from './panelParts'
-import { shortDate, type Answer } from '@/lib/nightAnswers'
+import { shortDate, type Answer } from '@/lib/nightAnswerFlags'
 import { bangkokNow } from '@/lib/bookingAvailability'
 import OtaImport from '@/components/operations/OtaImport'
 import BookingsTab from './BookingsTab'

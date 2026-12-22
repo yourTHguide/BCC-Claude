@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { BOOKING_ACTION_ROLES } from '@/lib/bookingActions'
+import { offerChoice, cancelOption } from '@/lib/bookingOptions'
 import { credit, loadChange, moveNow, propose, refund, refundDone, type BookingTable } from '@/lib/changeBooking'
 
 export const dynamic = 'force-dynamic'
@@ -14,6 +15,8 @@ export const maxDuration = 30
 //   move         { targetEventId | targetDate, message?, force? }  2. move now
 //   propose      { targetEventId | targetDate, message? }          3. propose to the guest
 //   credit       {}                         4. save as credit (website only)
+//   offer        { allowed[], proposedEventId?, message? }  let the guest choose (website)
+//   withdraw     {}                         cancel the open link
 const TABLES: BookingTable[] = ['bookings', 'ota_bookings']
 
 export async function GET(_req: NextRequest, { params }: { params: { table: string; id: string } }) {
@@ -50,6 +53,10 @@ export async function POST(req: NextRequest, { params }: { params: { table: stri
       case 'move': r = await moveNow(db, table, params.id, { ...target, message, force: body.force === true, by }); break
       case 'propose': r = await propose(db, table, params.id, { ...target, message, by }); break
       case 'credit': r = await credit(db, table, params.id, by); break
+      case 'offer':
+        if (table !== 'bookings') return NextResponse.json({ error: 'For OTA bookings, send the message in the platform inbox.' }, { status: 400 })
+        r = await offerChoice(db, { bookingId: params.id, allowed: Array.isArray(body.allowed) ? body.allowed.map(String) : [], proposedEventId: target.targetEventId, message, by }); break
+      case 'withdraw': r = await cancelOption(db, params.id); break
       default: return NextResponse.json({ error: 'Unknown action.' }, { status: 400 })
     }
   } catch (err) {
@@ -57,5 +64,7 @@ export async function POST(req: NextRequest, { params }: { params: { table: stri
     return NextResponse.json({ error: 'Something went wrong — check the booking before trying again.' }, { status: 500 })
   }
   const { status, ...rest } = r
+  // Settled here: an open choice link for this booking no longer applies.
+  if (status === 200 && table === 'bookings' && ['refund', 'move', 'credit'].includes(body.action)) await cancelOption(db, params.id).catch(() => null)
   return NextResponse.json(rest, { status })
 }

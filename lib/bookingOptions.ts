@@ -30,13 +30,13 @@ export async function moveDates(db: SupabaseClient, excludeEventId: string, quan
   const all = ((rows ?? []) as any[]).filter((r) => r.id !== excludeEventId)
   const inst = all.length ? await loadBccInstancesByIds(db, all.map((r) => r.id)) : []
   const byId = new Map(inst.map((i) => [i.id, i]))
-  const out = new Map<string, { date: string; eventId: string | null; nightName: string; kind: 'night' | 'weekend' }>()
+  const out = new Map<string, { date: string; eventId: string | null; nightName: string; kind: 'night' | 'weekend'; onSale: boolean }>()
   for (const r of all) {
     const i = byId.get(r.id)
     if (!i || isCancelledEvent(r) || !isOtaNight(r.night_slug)) continue
     const room = i.remaining == null || i.remaining >= quantity
     const onOrConfirmed = r.is_open || r.operation_verdict === 'Operation Confirmed'
-    if (onOrConfirmed && room) out.set(r.event_date, { date: r.event_date, eventId: r.id, nightName: i.nightName, kind: 'night' })
+    if (onOrConfirmed && room) out.set(r.event_date, { date: r.event_date, eventId: r.id, nightName: i.nightName, kind: 'night', onSale: !!r.is_open })
   }
   // Never offer the date they are leaving, nor a cancelled night's date.
   const leaving = ((rows ?? []) as any[]).find((r) => r.id === excludeEventId)?.event_date
@@ -44,7 +44,7 @@ export async function moveDates(db: SupabaseClient, excludeEventId: string, quan
   for (let d = addDaysISO(today, 1); d <= until; d = addDaysISO(d, 1)) {
     if (isWeekend(d) && !out.has(d) && !blocked.has(d)) {
       const full = all.some((r) => r.event_date === d && byId.get(r.id)?.remaining != null && (byId.get(r.id)!.remaining as number) < quantity)
-      if (!full) out.set(d, { date: d, eventId: null, nightName: otaNightName(otaNightSlug(d, [])), kind: 'weekend' })
+      if (!full) out.set(d, { date: d, eventId: null, nightName: otaNightName(otaNightSlug(d, [])), kind: 'weekend', onSale: false })
     }
   }
   return Array.from(out.values()).sort((a, b) => a.date.localeCompare(b.date))
@@ -77,7 +77,7 @@ async function emailOption(db: SupabaseClient, kind: OptionsEmailKind, opt: any,
   const html = generateOptionsEmail({
     kind, reason: opt.reason, guestName: booking.guest_name, nightName: booking.night_name, dateLabel,
     quantity: booking.quantity ?? 1, totalPaid: booking.total_paid ?? 0, link: optionLink(opt.token), creditExpires,
-    proposedLabel, ownerMessage: opt.owner_message ?? null, noReply,
+    proposedLabel, ownerMessage: opt.owner_message ?? null, noReply, allowed: opt.allowed ?? null,
   })
   const { error } = await sendEmail({
     from: resendFromHeader('bcc'), to: booking.guest_email, reply_to: brandFor('bcc').supportEmail,
@@ -166,6 +166,49 @@ export async function proposeDateToNight(db: SupabaseClient, eventId: string, sc
   return { status: 200, sent, failed, skipped, ota }
 }
 
+// "Let the guest choose" (owner, 21 Dec 2026): one link with the options the
+// owner allowed (refund, credit, move) and, optionally, a suggested night.
+export const CHOICES = ['refund', 'credit', 'move'] as const
+export async function offerChoice(db: SupabaseClient, input: { bookingId: string; allowed: string[]; proposedEventId?: string | null; message?: string | null; by: string }) {
+  const allowed = CHOICES.filter((c) => input.allowed.includes(c))
+  if (!allowed.length) return { status: 400, error: 'Tick at least one option for the guest.' }
+  const { data: bk } = await db.from('bookings').select('*').eq('id', input.bookingId).maybeSingle()
+  const b = bk as any
+  if (!b) return { status: 404, error: 'Booking not found.' }
+  if (b.status !== 'confirmed') return { status: 409, error: 'This booking isn’t active.' }
+  if (!b.guest_email) return { status: 409, error: 'This booking has no email — use “Do it for the guest” instead.' }
+  if (allowed.includes('credit') && Number(b.total_paid ?? 0) <= 0) return { status: 400, error: 'Nothing was paid, so credit can’t be offered.' }
+  let proposed: string | null = null
+  if (input.proposedEventId) {
+    if (!allowed.includes('move')) return { status: 400, error: 'Tick Reschedule to suggest a night.' }
+    const { data: ev } = await db.from('event_dates').select('id, event_date').eq('id', input.proposedEventId).maybeSingle()
+    if (!ev) return { status: 400, error: 'Night not found.' }
+    if ((ev as any).id === b.event_id || ((ev as any).event_date === b.event_date)) return { status: 400, error: 'That’s the night they’re already on.' }
+    if ((ev as any).event_date <= bangkokNow().date) return { status: 400, error: 'Pick a future night.' }
+    proposed = (ev as any).id
+  }
+  const fromId = b.event_id ?? (await db.from('event_dates').select('id').eq('event_date', b.event_date).eq('night_slug', b.night_slug).maybeSingle()).data?.id
+  if (!fromId) return { status: 409, error: 'Can’t find the night this booking is on.' }
+  const guestId = b.guest_id ?? (await ensureGuest(db, { email: b.guest_email, name: b.guest_name, phone: b.guest_phone }))
+  if (guestId && !b.guest_id) await db.from('bookings').update({ guest_id: guestId }).eq('id', b.id)
+  const message = String(input.message ?? '').trim().slice(0, 1000) || null
+  const { data: row, error } = await db.from('booking_options').insert({
+    booking_id: b.id, guest_id: guestId, event_id: fromId, reason: 'owner_choice', token: newToken(), sent_at: new Date().toISOString(),
+    proposed_event_id: proposed, owner_message: message, allowed,
+  }).select('*').single()
+  if (error?.code === '23505') return { status: 409, error: 'This guest already has an open link waiting.' }
+  if (error) return { status: 500, error: 'Could not create the link.' }
+  const mail = await emailOption(db, 'options', row, b)
+  await logActivity(db, guestId, 'option_sent', b.id, { reason: 'owner_choice', allowed, by: input.by, email: mail })
+  return { status: 200, ok: true, email: mail, link: optionLink((row as any).token) }
+}
+
+/** Withdraw an open link (the owner settles it another way). */
+export async function cancelOption(db: SupabaseClient, bookingId: string) {
+  const { data } = await db.from('booking_options').update({ status: 'cancelled' }).eq('booking_id', bookingId).in('status', ['sent', 'chosen']).select('id')
+  return { status: 200, ok: true, cancelled: data?.length ?? 0 }
+}
+
 // The guest's choice from their personal page.
 export async function chooseOption(db: SupabaseClient, token: string, input: { choice?: string; preferredDate?: string | null; note?: string }) {
   const { data: opt } = await db.from('booking_options').select('*').eq('token', token).maybeSingle()
@@ -173,6 +216,7 @@ export async function chooseOption(db: SupabaseClient, token: string, input: { c
   if (!o) return { status: 404, error: 'This link is not valid.' }
   if (o.status === 'resolved' || o.status === 'cancelled') return { status: 409, error: 'This booking has already been sorted out.' }
   const choice = String(input.choice ?? '')
+  if (o.reason === 'owner_choice') return chooseOwnerChoice(db, o, choice, input)
   if (o.reason === 'date_proposal') {
     // Accept the proposed night or keep it as credit: done at once. Refund: the owner approves.
     if (!['accept', 'credit', 'refund'].includes(choice)) return { status: 400, error: 'Choose the new date, credit or a refund.' }
@@ -225,7 +269,8 @@ export async function resolveOption(db: SupabaseClient, optionId: string, as: { 
   const undo = () => db.from('booking_options').update({ status: o.status, resolution: null, resolved_at: null, resolved_note: null }).eq('id', o.id)
 
   if (as.resolution === 'refunded') {
-    const r = await cancelBooking(db as any, { bookingId: b.id, refundMode: 'stripe', message: 'As the night didn’t reach the minimum number of guests, here is your full refund.' })
+    const short = o.reason === 'night_short' || o.reason === 'van2_short'
+    const r = await cancelBooking(db as any, { bookingId: b.id, refundMode: 'stripe', message: short ? 'As the night didn’t reach the minimum number of guests, here is your full refund.' : 'As you asked, here is your full refund.' })
     if (r.status !== 200) { await undo(); return { status: r.status, error: r.body.error } }
     await logActivity(db, o.guest_id, 'refunded', b.id, { amount: b.total_paid, reason: o.reason })
     return { status: 200, ok: true }
@@ -234,7 +279,7 @@ export async function resolveOption(db: SupabaseClient, optionId: string, as: { 
     let target = as.targetEventId ?? o.preferred_event_id
     if (!target && o.preferred_date) target = await nightOn(db, o.preferred_date)
     if (!target) { await undo(); return { status: 400, error: 'Choose the night to move them to.' } }
-    const r = await rescheduleBooking(db as any, { bookingId: b.id, newEventId: target, message: o.reason === 'date_proposal' ? 'Thanks for confirming — here’s your new date.' : 'As the night didn’t reach the minimum number of guests, we’ve moved your booking as you asked.' })
+    const r = await rescheduleBooking(db as any, { bookingId: b.id, newEventId: target, message: o.reason === 'date_proposal' || o.reason === 'owner_choice' ? 'Thanks for confirming — here’s your new date.' : 'As the night didn’t reach the minimum number of guests, we’ve moved your booking as you asked.' })
     if (r.status !== 200) { await undo(); return { status: r.status, error: r.body.error } }
     await logActivity(db, o.guest_id, 'moved', b.id, { from: b.event_date, to: r.body.eventDate })
     return { status: 200, ok: true }
@@ -299,4 +344,49 @@ export async function runOptionTimers(db: SupabaseClient, now = new Date()) {
     if (data?.length) { expired++; await logActivity(db, c.guest_id, 'credit_expired', null, { amount: c.amount - c.used_amount }) }
   }
   return { reminded, credited, expired }
+}
+
+// owner_choice: credit → done at once; a night on sale with seats → moved at
+// once; a refund, or a night that is off or full, waits for the owner.
+async function chooseOwnerChoice(db: SupabaseClient, o: any, choice: string, input: { preferredDate?: string | null; note?: string }) {
+  const allowed: string[] = o.allowed ?? ['refund', 'credit', 'move']
+  const want = choice === 'accept' ? 'move' : choice
+  if (!['refund', 'credit', 'move'].includes(want) || !allowed.includes(want)) return { status: 400, error: 'That option isn’t available for this booking.' }
+  const log = (extra: object = {}) => logActivity(db, o.guest_id, 'option_chosen', o.booking_id, { choice: want, ...extra })
+  if (want === 'credit') {
+    const r = await resolveOption(db, o.id, { resolution: 'credited', by: 'guest chose credit' })
+    if (r.status !== 200) return { status: r.status, error: r.error }
+    await log()
+    return { status: 200, ok: true, done: true }
+  }
+  const note = String(input.note ?? '').trim().slice(0, 500)
+  let target: { eventId: string | null; date: string; onSale: boolean } | null = null
+  if (want === 'move') {
+    const { data: b } = await db.from('bookings').select('quantity').eq('id', o.booking_id).maybeSingle()
+    const qty = (b as any)?.quantity ?? 1
+    const dates = await moveDates(db, o.event_id, qty)
+    if (choice === 'accept' || (!input.preferredDate && o.proposed_event_id && note.length < 3)) {
+      if (!o.proposed_event_id) return { status: 400, error: 'Pick a night.' }
+      const { data: ev } = await db.from('event_dates').select('id, event_date, is_open').eq('id', o.proposed_event_id).maybeSingle()
+      if (!ev) return { status: 409, error: 'That night is no longer available — please pick another.' }
+      const hit = dates.find((x) => x.eventId === (ev as any).id)
+      target = { eventId: (ev as any).id, date: (ev as any).event_date, onSale: !!hit && !!(ev as any).is_open }
+    } else if (input.preferredDate) {
+      const hit = dates.find((x) => x.date === String(input.preferredDate))
+      if (!hit) return { status: 400, error: 'That date can’t be picked — choose another.' }
+      target = { eventId: hit.eventId, date: hit.date, onSale: hit.onSale }
+    } else if (note.length < 3) return { status: 400, error: 'Pick a date, or tell us which dates suit you.' }
+    if (target?.onSale && target.eventId) {
+      const r = await resolveOption(db, o.id, { resolution: 'moved', targetEventId: target.eventId, by: `guest picked ${target.date} (on sale)` })
+      if (r.status === 200) { await log({ to: target.date, moved: true }); return { status: 200, ok: true, done: true } }
+      // Filled up meanwhile: fall through and let the owner decide.
+    }
+  }
+  const { error } = await db.from('booking_options').update({
+    choice: want, preferred_event_id: target?.eventId ?? null, preferred_date: target?.date ?? null, preference_note: note || null,
+    chosen_at: new Date().toISOString(), status: 'chosen',
+  }).eq('id', o.id).in('status', ['sent', 'chosen'])
+  if (error) return { status: 500, error: 'Could not save your choice. Try again.' }
+  await log({ preferredDate: target?.date, note: note || undefined })
+  return { status: 200, ok: true, done: false }
 }

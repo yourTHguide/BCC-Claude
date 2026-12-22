@@ -211,3 +211,45 @@ test('propose one new date to everyone on the night (and to van 2 only, which cl
   assert.ok(view.json.options.every((o: any) => o.proposed?.event_date === other.event_date))
   assert.equal((await call(vans.POST, 'POST', { action: 'propose_all', scope: 'night', targetEventId: night.id })).status, 400)
 })
+
+test('let the guest choose: only the options allowed; an on-sale night moves at once, an off-sale one waits', async () => {
+  const change = await import('../app/api/admin/change-booking/[table]/[id]/route.ts')
+  ;(globalThis as any).__admin = { userId: 'o', role: 'owner', email: 'o@example.test', displayName: 'Guide' }
+  const offSale = db.insertRow('event_dates', { id: '66666666-6666-4666-8666-666666666666', product_id: 'p-bcc', event_date: future(17), night_slug: 'saturday-signature', night_name: 'Signature Night', is_open: false, capacity: 12, van_count: null, van2_state: 'open', operation_verdict: 'Operation Confirmed', price_override: null, start_time_override: null })
+  const send = (id: string, body: object) => call(change.POST, 'POST', { action: 'offer', ...body }, { params: { table: 'bookings', id } })
+  assert.equal((await send('b2', { allowed: [] })).status, 400, 'at least one option')
+  const r = await send('b2', { allowed: ['move', 'refund'], targetEventId: other.id, message: 'Sorry, the venue closed.' })
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  const mail = (globalThis as any).__mail.sent.at(-1)
+  assert.match(mail.subject, /please choose/)
+  assert.ok(mail.html.includes('Full refund') && !mail.html.includes('Keep it as credit'), 'email lists only the allowed options')
+  assert.equal((await send('b2', { allowed: ['refund'] })).status, 409, 'one open link at a time')
+
+  const page = await call(mine.GET, 'GET', undefined, { params: { token: tok('b2') } })
+  assert.deepEqual([page.json.reason, page.json.allowed, page.json.proposed.onSale], ['owner_choice', ['refund', 'move'], true])
+  assert.equal((await call(mine.POST, 'POST', { choice: 'credit' }, { params: { token: tok('b2') } })).status, 400, 'credit not allowed')
+  // Picks a night that is off sale → waits for the owner.
+  const off = await call(mine.POST, 'POST', { choice: 'move', preferredDate: offSale.event_date }, { params: { token: tok('b2') } })
+  assert.deepEqual([off.status, off.json.done], [200, false])
+  assert.equal(db.tables.bookings.find((x) => x.id === 'b2')!.event_date, night.event_date, 'not moved yet')
+  // Changes their mind to the suggested night, which is on sale → moved at once.
+  const on = await call(mine.POST, 'POST', { choice: 'accept' }, { params: { token: tok('b2') } })
+  assert.deepEqual([on.status, on.json.done], [200, true])
+  const b = db.tables.bookings.find((x) => x.id === 'b2')!
+  assert.deepEqual([b.event_date, b.booking_status], [other.event_date, 'rescheduled'])
+})
+
+test('let the guest choose: credit is done at once; a direct action closes the open link', async () => {
+  const change = await import('../app/api/admin/change-booking/[table]/[id]/route.ts')
+  ;(globalThis as any).__admin = { userId: 'o', role: 'owner', email: 'o@example.test', displayName: 'Guide' }
+  const send = (id: string, body: object) => call(change.POST, 'POST', { action: 'offer', ...body }, { params: { table: 'bookings', id } })
+  assert.equal((await send('b2', { allowed: ['credit', 'refund'] })).status, 200)
+  assert.equal((await call(mine.POST, 'POST', { choice: 'credit' }, { params: { token: tok('b2') } })).json.done, true)
+  assert.equal(db.tables.guest_credits.find((c) => c.source_booking_id === 'b2').amount, 2400)
+
+  assert.equal((await send('b3', { allowed: ['refund', 'move'] })).status, 200)
+  const moved = await call(change.POST, 'POST', { action: 'move', targetEventId: other.id }, { params: { table: 'bookings', id: 'b3' } })
+  assert.equal(moved.status, 200, JSON.stringify(moved.json))
+  assert.equal(db.tables.booking_options.find((o) => o.booking_id === 'b3').status, 'cancelled', 'the link no longer applies')
+  assert.equal((await call(change.POST, 'POST', { action: 'offer', allowed: ['refund'] }, { params: { table: 'ota_bookings', id: 'o1' } })).status, 400, 'OTA: platform inbox instead')
+})
