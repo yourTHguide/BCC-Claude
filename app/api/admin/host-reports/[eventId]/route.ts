@@ -1,3 +1,4 @@
+import { completeIfReportsIn } from '@/lib/nightStatus'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
@@ -132,6 +133,7 @@ export async function POST(req: NextRequest, { params }: { params: { eventId: st
     }
     if (res.error || !res.data?.length) return NextResponse.json({ error: 'Could not save. Reload and try again.' }, { status: res.error?.code === '23505' ? 409 : 500 })
     console.log(`[host-report] ${who} waived ${name}'s report for ${d.ev.event_date}`)
+    await completeIfReportsIn(db, d.ev.id)
     return NextResponse.json({ ok: true })
   }
 

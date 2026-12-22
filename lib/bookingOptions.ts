@@ -38,7 +38,9 @@ export async function moveDates(db: SupabaseClient, excludeEventId: string, quan
     const onOrConfirmed = r.is_open || r.operation_verdict === 'Operation Confirmed'
     if (onOrConfirmed && room) out.set(r.event_date, { date: r.event_date, eventId: r.id, nightName: i.nightName, kind: 'night' })
   }
-  const blocked = new Set(all.filter((r) => isCancelledEvent(r)).map((r) => r.event_date))
+  // Never offer the date they are leaving, nor a cancelled night's date.
+  const leaving = ((rows ?? []) as any[]).find((r) => r.id === excludeEventId)?.event_date
+  const blocked = new Set([...all.filter((r) => isCancelledEvent(r)).map((r) => r.event_date), ...(leaving ? [leaving] : [])])
   for (let d = addDaysISO(today, 1); d <= until; d = addDaysISO(d, 1)) {
     if (isWeekend(d) && !out.has(d) && !blocked.has(d)) {
       const full = all.some((r) => r.event_date === d && byId.get(r.id)?.remaining != null && (byId.get(r.id)!.remaining as number) < quantity)

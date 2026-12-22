@@ -1,3 +1,4 @@
+import { completeIfReportsIn } from '@/lib/nightStatus'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
@@ -99,6 +100,7 @@ async function save(req: NextRequest, params: { id: string }, submit: boolean) {
   }
   if (!res.data || !res.data.length) return NextResponse.json({ error: 'This report was already submitted.' }, { status: 409 })
   const reportId = (res.data[0] as any).id
+  if (submit) await completeIfReportsIn(c.db, c.ev.id)
 
   if (submit && body.incidents.length) {
     const label = (k: string) => INCIDENT_TYPES.find((t) => t.key === k)?.label ?? k
@@ -135,6 +137,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     ? await c.db.from('host_reports').update(row).eq('id', c.report.id).eq('status', 'draft').select('id')
     : await c.db.from('host_reports').insert(row).select('id')
   if (res.error && res.error.code !== '23505') return NextResponse.json({ error: 'Could not save. Try again.' }, { status: 500 })
+  await completeIfReportsIn(c.db, c.ev.id)
   return NextResponse.json({ ok: true })
 }
 

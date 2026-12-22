@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { attachContacts } from '@/lib/guestContact'
+import { loadAnswers } from '@/lib/nightAnswers'
 
 export const dynamic = 'force-dynamic'
 
@@ -48,10 +49,15 @@ export async function GET(req: NextRequest) {
   // WhatsApp + email per booking, and what the guest left at online check-in.
   await attachContacts(supabase, web2, ota)
 
+  // Guest answers to change links sent from this night (open, or settled in the last 48 h).
+  const { data: ev } = await supabase.from('event_dates').select('id').eq('event_date', eventDate).eq('night_slug', nightSlug).maybeSingle()
+  const answers = ev ? await loadAnswers(supabase, { eventIds: [(ev as any).id] }) : []
+
   return NextResponse.json({
     bookings: web2,
     otaBookings: ota,
     cancelled,
+    answers,
     expenses: e.data ?? [],
   })
 }
