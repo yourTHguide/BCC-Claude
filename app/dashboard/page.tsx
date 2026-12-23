@@ -7,7 +7,9 @@ import { useSearchParams } from 'next/navigation'
 import OperationsSheet, { type OperationsPalette } from '@/components/operations/OperationsSheet'
 import MeetupSender, { type MeetupPalette, type MeetupGuest } from '@/components/operations/MeetupSender'
 import { peopleHere } from '@/lib/arrivals'
-import DoorList, { type DoorListTheme } from '@/components/doorlist/DoorList'
+import { AnswersCard, Chip, attendanceOf, useReview, reportsIn, ReviewTab } from './panelParts'
+import { shortDate, type Answer } from '@/lib/nightAnswerFlags'
+import { bangkokNow } from '@/lib/bookingAvailability'
 import OtaImport from '@/components/operations/OtaImport'
 import BookingsTab from './BookingsTab'
 import AddNightPanel, { OnSaleToggle } from './AddNightPanel'
@@ -30,7 +32,6 @@ const MEETUP_PALETTE: MeetupPalette = {
   text:'#fff', muted:'rgba(255,255,255,0.55)', faint:'rgba(255,255,255,0.38)', border:'rgba(255,255,255,0.08)',
   rowBg:'rgba(255,255,255,0.03)', accent:'#EA003A', green:'#22c55e', amber:'#f59e0b', red:'#EA003A',
 }
-const VERDICT_OPTIONS = ['Pending','Pre-confirmation','Operation Confirmed','Cancelled / Rescheduled','Completed','Reviewed']
 const VERDICT_REQUIRING_CONFIRM = ['Operation Confirmed','Cancelled / Rescheduled']
 const PRE_CONFIRMATION_MESSAGE = "Quick update — we're close to confirming tonight's group. We'll make the final confirmation by 7 PM. If the group stays smaller, we'd like to check which option works best for you: reschedule or refund. If you prefer to reschedule, please send us your preferred alternative date."
 
@@ -168,20 +169,23 @@ function CancelledList({ rows }: { rows: CancelledRow[] }) {
   )
 }
 
+// Attendance, date-change answer and "moved in" flags under a booking.
+function BookingFlags({ b, here, answer, moved }: { b: any; here: number; answer?: Answer; moved?: string }) {
+  const att = attendanceOf(b, here)
+  return (
+    <div style={{ display:'flex', gap:'6px', flexWrap:'wrap', marginTop:'6px' }}>
+      <Chip text={att.text} tone={att.tone} />
+      {answer && answer.state !== 'done' && <Chip text={answer.flag} tone={answer.tone} />}
+      {moved && <Chip text={moved} tone="blue" />}
+    </div>
+  )
+}
+
 interface Expense {
   id: string
   category: string
   description: string
   amount: number
-}
-
-// Same door list the Operator and Host views use (components/doorlist/DoorList).
-const DOOR_THEME: DoorListTheme = {
-  elevated: 'rgba(255,255,255,0.04)', border: 'rgba(255,255,255,0.10)', text: '#fff',
-  muted: 'rgba(255,255,255,0.60)', faint: 'rgba(255,255,255,0.40)',
-  accent: '#EA003A', accentText: '#FF4D6D',
-  green: '#4ADE80', greenSoft: 'rgba(74,222,128,0.14)', blue: '#60A5FA', blueSoft: 'rgba(96,165,250,0.14)',
-  red: '#F87171', redSoft: 'rgba(248,113,113,0.14)', chipBg: 'rgba(255,255,255,0.08)', radius: '10px',
 }
 
 // ── Styles ─────────────────────────────────────────────────
@@ -236,13 +240,16 @@ function ConfirmModal({ title, message, confirmLabel, onConfirm, onCancel }: {
 }
 
 // ── Day Panel ───────────────────────────────────────────────
-type PanelTab = 'plan' | 'guests' | 'bookings' | 'money'
-const PANEL_TABS: [PanelTab, string][] = [['plan', 'Plan'], ['guests', 'Guests'], ['bookings', 'Bookings'], ['money', 'Money']]
+type PanelTab = 'plan' | 'bookings' | 'money' | 'review'
+const PANEL_TABS: [PanelTab, string][] = [['plan', 'Plan'], ['bookings', 'Bookings'], ['money', 'Money'], ['review', 'Review']]
 let lastPanelTab: PanelTab = 'plan'
-const VERDICT_SHORT: Record<string, string> = {
-  'Pending': 'Pending', 'Pre-confirmation': 'Pre-confirm', 'Operation Confirmed': 'Confirmed',
-  'Cancelled / Rescheduled': 'Cancelled', 'Completed': 'Completed', 'Reviewed': 'Reviewed',
-}
+// Set by a link (e.g. from Mission Control): which booking to highlight when the panel opens.
+let panelFocus: { booking?: string; tab?: PanelTab } = {}
+// The 3 statuses you choose; Cancelled is a separate link, Reviewed comes from the Review tab.
+const STATUS_BUTTONS: [string, string][] = [['Pending', 'Pending'], ['Operation Confirmed', 'Confirmed'], ['Completed', 'Completed']]
+const statusOn = (cur: string, v: string) => v === 'Pending' ? (cur === 'Pending' || cur === 'Pre-confirmation' || !cur) : v === 'Completed' ? (cur === 'Completed' || cur === 'Reviewed') : cur === v
+const statusChip = (cur: string): [string, 'grey' | 'green' | 'red' | 'blue'] =>
+  cur === 'Cancelled / Rescheduled' ? ['Cancelled', 'red'] : cur === 'Reviewed' ? ['Completed · ✓ Reviewed', 'green'] : cur === 'Completed' ? ['Completed', 'green'] : cur === 'Operation Confirmed' ? ['Confirmed', 'green'] : ['Pending', 'grey']
 
 // A section that folds down: one tap on the title row opens or closes it.
 function Fold({ title, summary, summaryColor, open, onToggle, children }: { title: string; summary?: string; summaryColor?: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
@@ -265,6 +272,9 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
   const [bookings, setBookings] = useState<Booking[]>([])
   const [otaBookings, setOtaBookings] = useState<OTABooking[]>([])
   const [cancelledRows, setCancelledRows] = useState<CancelledRow[]>([])
+  const [answers, setAnswers] = useState<Answer[]>([])
+  const [focus] = useState(() => { const f = panelFocus; panelFocus = {}; return f })
+  const focusId = focus.booking
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [addingOTA, setAddingOTA] = useState(false)
   const [addingExp, setAddingExp] = useState(false)
@@ -291,7 +301,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
 
   // ── Panel layout (Dec 2026): four tabs, fold-down sections ──
   // The tab you were on stays when you open another night.
-  const [tab, setTab] = useState<PanelTab>(() => lastPanelTab)
+  const [tab, setTab] = useState<PanelTab>(() => focus.tab ?? lastPanelTab)
   useEffect(() => { lastPanelTab = tab }, [tab])
   const [bookingSource, setBookingSource] = useState<'web'|'ota'>('ota')
   const routeMissing = !event.meet_up_location || !event.whatsapp_group_link || !event.venue_route?.venue1
@@ -361,6 +371,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
     setBookings(data.bookings || [])
     setOtaBookings(data.otaBookings || [])
     setCancelledRows(data.cancelled || [])
+    setAnswers(data.answers || [])
     setExpenses(data.expenses || [])
     setDetailLoadedId(event.id)
   }
@@ -775,6 +786,32 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
   const checkedInGuests = bookings.reduce((s,b)=>s+peopleHere(b as any),0)
     + otaBookings.reduce((s,o)=>s+peopleHere(o as any),0)
   const suggestedFee = suggestedHostFee(checkedInGuests)
+
+  // Review tab: opens after the night, once every host's report is in.
+  const nightPast = event.event_date <= bangkokNow().date
+  const verdict = localEvent.operation_verdict || 'Pending'
+  const cancelledNight = verdict === 'Cancelled / Rescheduled'
+  const review = useReview(localEvent.id, nightPast && !cancelledNight)
+  const reviewReady = nightPast && !cancelledNight && reportsIn(review.data)
+  const reviewed = verdict === 'Reviewed'
+  const vanCost = expenses.filter(e => e.category === 'van').reduce((s, e) => s + e.amount, 0)
+  const noShowNames = [...bookings, ...otaBookings].filter((b: any) => b.attendance_status === 'no_show').map((b: any) => `${b.guest_name || 'Guest'} (${b.quantity})`)
+  useEffect(() => { if (tab === 'review' && !reviewReady && (review.data || !nightPast || cancelledNight)) setTab('plan') }, [tab, reviewReady, review.data, nightPast, cancelledNight])
+
+  // Guest answers and "moved in" flags per booking, for the Bookings rows.
+  const answerByBooking = new Map<string, Answer>()
+  for (const a of answers) if (!answerByBooking.has(a.bookingId)) answerByBooking.set(a.bookingId, a)
+  const movedFrom = (b: any) => b.booked_for_date && b.booked_for_date !== event.event_date ? `↪ Moved from ${shortDate(b.booked_for_date)}` : ''
+  const noShowCount = [...bookings, ...otaBookings].filter((b: any) => b.attendance_status === 'no_show').reduce((n, b: any) => n + b.quantity, 0)
+
+  // A link that names a booking opens it on the Bookings tab, highlighted.
+  useEffect(() => {
+    if (!focusId || detailLoadedId !== event.id) return
+    if (otaBookings.some(o => o.id === focusId)) setBookingSource('ota')
+    else if (bookings.some(b => b.id === focusId)) setBookingSource('web')
+    setTab('bookings')
+    setTimeout(() => document.getElementById(`bk-${focusId}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150)
+  }, [focusId, detailLoadedId])
   // Keep the final-fee input in step with the suggested fee as check-ins
   // change, as long as it hasn't been paid and nobody typed a custom amount
   // (i.e. the input still equals the previous suggestion, or is empty).
@@ -820,6 +857,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
           <div>
             <p style={{ ...S.eyebrow, marginBottom:'4px' }}>{formattedDate}</p>
             <h2 style={{ fontWeight:600, fontSize:'18px', color:'#fff', margin:0 }}>{localEvent.night_name}</h2>
+            <div style={{ marginTop:'6px' }}><Chip text={statusChip(verdict)[0]} tone={statusChip(verdict)[1]} /></div>
           </div>
           <div style={{ display:'flex', gap:'8px', alignItems:'center' }}>
             <OnSaleToggle on={localEvent.is_open} onChange={() => toggleOpen()} />
@@ -842,32 +880,46 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
         <div role="tablist" aria-label="Night panel sections" style={{ display:'grid', gridTemplateColumns:'repeat(4, minmax(0, 1fr))', gap:'4px', background:'rgba(255,255,255,0.05)', padding:'4px', borderRadius:'10px' }}>
           {PANEL_TABS.map(([k, label]) => {
             const on = tab === k
-            const badge = k === 'plan' && checklistLeft ? String(checklistLeft) : ''
+            const toApprove = answers.filter(a => a.state === 'chosen').length
+            const badge = k === 'plan' && (checklistLeft || toApprove) ? String((checklistLeft || 0) + toApprove) : k === 'review' && reviewReady && !reviewed ? '●' : ''
+            const locked = k === 'review' && !reviewReady
             return (
-              <button key={k} type="button" role="tab" aria-selected={on} onClick={() => { setTab(k); if (k === 'bookings' && tab !== 'bookings') loadDetail() }}
-                style={{ height:'36px', border:0, borderRadius:'8px', fontSize:'13px', fontWeight:600, cursor:'pointer', fontFamily:'Inter, sans-serif', background: on ? '#EA003A' : 'transparent', color: on ? '#fff' : 'rgba(255,255,255,0.75)' }}>
+              <button key={k} type="button" role="tab" aria-selected={on} aria-disabled={locked}
+                title={locked ? (cancelledNight ? 'Cancelled night: nothing to review' : 'Opens after the night is completed and every host report is in') : undefined}
+                onClick={() => { if (locked) return; setTab(k); if (k === 'bookings' && tab !== 'bookings') loadDetail(); if (k === 'review') { review.reload(); loadDetail() } }}
+                style={{ height:'36px', border:0, borderRadius:'8px', fontSize:'13px', fontWeight:600, cursor: locked ? 'not-allowed' : 'pointer', fontFamily:'Inter, sans-serif', background: on ? '#EA003A' : 'transparent', color: locked ? 'rgba(255,255,255,0.5)' : on ? '#fff' : 'rgba(255,255,255,0.75)' }}>
                 {label}{badge && <span style={{ marginLeft:'4px', fontSize:'11px', color: on ? '#fff' : '#FCD34D' }}>{badge}</span>}
               </button>
             )
           })}
         </div>
+        {!reviewReady && !cancelledNight && <p style={{ margin:0, fontSize:'11px', color:'rgba(255,255,255,0.5)' }}>🔒 Review opens after the night is completed and every host report is in.</p>}
       </div>
 
       <div style={{ padding:'16px 20px 40px' }}>
 
         {/* ── PLAN: decide first, then the 8 PM list, vans, meet-up ── */}
         {tab === 'plan' && (<>
+          <AnswersCard eventId={localEvent.id} answers={answers} onChanged={() => { loadDetail(); onUpdate() }} />
           <VanPanel compact eventId={localEvent.id} mainHost={localEvent.host_assigned || null} onMainHost={updateHost} onChanged={() => { onUpdate(); refreshChecklist() }}
             decision={<>
-              <div style={{ display:'grid', gridTemplateColumns:'repeat(3, minmax(0, 1fr))', gap:'6px' }}>
-                {VERDICT_OPTIONS.map(v => {
-                  const on = localEvent.operation_verdict === v
-                  const tone = v === 'Operation Confirmed' ? '#22c55e' : v === 'Cancelled / Rescheduled' ? '#EA003A' : 'rgba(255,255,255,0.55)'
-                  return <button key={v} type="button" onClick={() => { if (!on) updateVerdict(v) }} aria-pressed={on}
-                    style={{ height:'38px', borderRadius:'8px', fontSize:'12px', fontWeight:600, cursor:'pointer', fontFamily:'Inter, sans-serif', color:'#fff', border:`1px solid ${on ? tone : 'rgba(255,255,255,0.15)'}`, background: on ? 'rgba(255,255,255,0.10)' : 'transparent' }}>{VERDICT_SHORT[v] ?? v}</button>
-                })}
-              </div>
+              {cancelledNight ? (
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px', padding:'10px 12px', borderRadius:'8px', background:'rgba(234,0,58,0.14)', border:'1px solid rgba(234,0,58,0.4)' }}>
+                  <span style={{ fontSize:'13px', fontWeight:600, color:'#FDA4AF' }}>This night is cancelled</span>
+                  <button type="button" onClick={() => saveOpsField({ operation_verdict: 'Pending' })} style={{ ...S.btn, ...S.btnGhost, height:'32px', padding:'0 12px', fontSize:'12px' }}>Reopen</button>
+                </div>
+              ) : (<>
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(3, minmax(0, 1fr))', gap:'6px' }}>
+                  {STATUS_BUTTONS.map(([v, text]) => {
+                    const on = statusOn(verdict, v)
+                    return <button key={v} type="button" onClick={() => { if (!on) updateVerdict(v) }} aria-pressed={on}
+                      style={{ height:'38px', borderRadius:'8px', fontSize:'13px', fontWeight:600, cursor:'pointer', fontFamily:'Inter, sans-serif', color:'#fff', border:`1px solid ${on ? (v === 'Pending' ? 'rgba(255,255,255,0.55)' : '#22c55e') : 'rgba(255,255,255,0.15)'}`, background: on ? (v === 'Pending' ? 'rgba(255,255,255,0.10)' : 'rgba(34,197,94,0.18)') : 'transparent' }}>{text}</button>
+                  })}
+                </div>
+                <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.55)', margin:0 }}>Completed sets itself when every host report is in.</p>
+              </>)}
               <p style={{ fontSize:'12px', color: minMet ? '#6EE7B7' : '#FCD34D', margin:0 }}>{totalGuests} guest{totalGuests===1?'':'s'} · {minMet ? 'minimum of 5 met' : `need ${5-totalGuests} more for the minimum of 5`}</p>
+              {!cancelledNight && <button type="button" onClick={() => updateVerdict('Cancelled / Rescheduled')} style={{ alignSelf:'flex-start', padding:0, border:0, background:'transparent', color:'#FB7185', fontSize:'12px', textDecoration:'underline', cursor:'pointer', fontFamily:'Inter, sans-serif' }}>Cancel this night…</button>}
             </>}
           />
 
@@ -944,38 +996,6 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
               />
             </div>
           </Fold>
-        </>)}
-
-        {/* ── GUESTS: check-in, then messages ── */}
-        {tab === 'guests' && (<>
-          <div style={{ ...S.card, marginBottom:'12px' }}>
-            <p style={{ ...S.label, marginBottom:'8px' }}>CHECK-IN · {checkedInGuests} OF {totalGuests} HERE</p>
-            <div style={{ height:'6px', borderRadius:'999px', background:'rgba(255,255,255,0.08)', marginBottom:'12px' }}>
-              <div style={{ width:`${totalGuests ? Math.min(100, Math.round(checkedInGuests * 100 / totalGuests)) : 0}%`, height:'6px', borderRadius:'999px', background:'#22c55e' }} />
-            </div>
-            {/* Guest attendance: same door list as /operator and the Host view */}
-            <div>
-                          <DoorList
-                guests={[
-                  ...bookings.map((b: any): DoorGuest => ({
-                    id: b.id, table: 'bookings', name: b.guest_name || b.guest_email || 'Guest', quantity: b.quantity,
-                    source: b.source || 'website', status: b.attendance_status, email: b.guest_email || null,
-                    phone: b.guest_whatsapp || b.guest_phone || null, ref: null, notes: b.notes || null,
-                    attendeeNames: [...(b.booking_attendees ?? [])].sort((x: any, y: any) => x.position - y.position).map((a: any) => a.full_name),
-                    arrived: peopleHere(b),
-                  })),
-                  ...otaBookings.map((o: any): DoorGuest => ({
-                    id: o.id, table: 'ota_bookings', name: o.guest_name || 'Guest', quantity: o.quantity, source: o.source,
-                    status: o.attendance_status, email: o.guest_email || null, phone: null, ref: null, notes: o.notes || null, attendeeNames: [],
-                    arrived: peopleHere(o),
-                  })),
-                ].sort((p, q) => p.name.trim().localeCompare(q.name.trim(), 'en', { sensitivity: 'base' }))}
-                theme={DOOR_THEME}
-                scanHref="/dashboard/checkin"
-                onChanged={loadDetail}
-              />
-            </div>
-          </div>
           <Fold title="Messages to guests & host" summary={meetupSummary} open={folds.msgs} onToggle={() => toggleFold('msgs')}>
             {/* Actions */}
             <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
@@ -1011,6 +1031,10 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
 
         {/* ── BOOKINGS: website or OTA, one list at a time ── */}
         {tab === 'bookings' && (<>
+          <div style={{ marginBottom:'10px' }}>
+            <p style={{ margin:0, fontSize:'13px', fontWeight:600, color:'#fff' }}>{nightPast || checkedInGuests ? `${checkedInGuests} of ${totalGuests} checked in${noShowCount ? ` · ${noShowCount} no-show${noShowCount === 1 ? '' : 's'}` : ''}` : `${totalGuests} guest${totalGuests === 1 ? '' : 's'} expected · 0 checked in`}</p>
+            <p style={{ margin:'2px 0 0', fontSize:'12px', color:'rgba(255,255,255,0.5)' }}>Hosts check guests in on their page; you see the result here.</p>
+          </div>
           <div role="tablist" style={{ display:'grid', gridTemplateColumns:'repeat(2, minmax(0, 1fr))', gap:'4px', background:'rgba(255,255,255,0.05)', padding:'4px', borderRadius:'10px', marginBottom:'12px' }}>
             {([['web', `Website · ${webGuests}`], ['ota', `OTA / direct · ${otaGuests}`]] as const).map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={bookingSource === k} onClick={() => setBookingSource(k)}
@@ -1023,7 +1047,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
             {bookings.length > 0 && <CheckinCount rows={bookings} />}
             {bookings.length === 0 && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No website bookings yet.</p>}
             {bookings.map(b => (
-              <div key={b.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'12px', marginBottom:'12px' }}>
+              <div key={b.id} id={`bk-${b.id}`} style={{ borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'12px', marginBottom:'12px', ...(focusId === b.id ? { outline:'2px solid #FB923C', outlineOffset:'6px', borderRadius:'8px' } : {}) }}>
                 <div style={{ display:'flex', justifyContent:'space-between', gap:'8px' }}>
                   <div style={{ minWidth:0 }}>
                     <p style={{ fontWeight:600, fontSize:'14px', color:'#fff' }}>{b.guest_name||b.guest_email}</p>
@@ -1032,6 +1056,7 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
                       {b.promo_code && ` · ${b.promo_code}`}
                     </p>
                     <ContactLine c={b.contact ?? { whatsapp: b.guest_whatsapp || b.guest_phone || null, email: b.guest_email || null, checkin: null }}/>
+                    <BookingFlags b={b} here={peopleHere(b as any)} answer={answerByBooking.get(b.id)} moved={movedFrom(b)} />
                     {attendeeLine(b) && <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.6)', marginTop:'2px' }}>Guests: {attendeeLine(b)}</p>}
                   </div>
                   <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
@@ -1095,11 +1120,12 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
             {otaBookings.length > 0 && <CheckinCount rows={otaBookings} />}
             {otaBookings.length===0 && !addingOTA && <p style={{ fontSize:'13px', color:'rgba(255,255,255,0.35)' }}>No OTA or direct bookings added.</p>}
             {otaBookings.map(b => (
-              <div key={b.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:'8px', borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'10px', marginBottom:'10px' }}>
+              <div key={b.id} id={`bk-${b.id}`} style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:'8px', borderBottom:'1px solid rgba(255,255,255,0.06)', paddingBottom:'10px', marginBottom:'10px', ...(focusId === b.id ? { outline:'2px solid #FB923C', outlineOffset:'6px', borderRadius:'8px' } : {}) }}>
                 <div style={{ minWidth:0 }}>
                   <p style={{ fontWeight:600, fontSize:'13px', color:'#fff' }}>{b.guest_name||'Guest'}</p>
                   <p style={{ fontSize:'12px', color:'rgba(255,255,255,0.45)', marginTop:'2px' }}>{b.source} · {b.quantity} ticket{b.quantity>1?'s':''}{b.booking_ref ? ` · ${b.booking_ref}` : ''}</p>
                   <ContactLine c={b.contact ?? { whatsapp: null, email: b.guest_email || null, checkin: null }}/>
+                  <BookingFlags b={b} here={peopleHere(b as any)} moved={movedFrom(b)} />
                 </div>
                 <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
                   <p style={{ fontWeight:600, fontSize:'13px', color:'#fff', margin:0 }}>฿{(b.total_paid||0).toLocaleString()}</p>
@@ -1113,6 +1139,15 @@ function DayPanel({ event, onClose, onUpdate }: { event: EventDate, onClose: () 
           </div>
           </>)}
         </>)}
+
+        {/* ── REVIEW: after the night, once the host reports are in ── */}
+        {tab === 'review' && reviewReady && review.data && (
+          <ReviewTab eventId={localEvent.id} data={review.data} reload={() => { review.reload(); loadDetail(); onUpdate() }} noShows={noShowNames}
+            reviewed={reviewed} onReviewed={(on) => saveOpsField({ operation_verdict: on ? 'Reviewed' : 'Completed' })}
+            money={{ web: webRev, webGuests, ota: otaRev, otaGuests, vans: vanCost > 0 ? vanCost : null,
+              hostFee: hostFeeSet ? localEvent.host_fee_final! : (hostPayExp || null), hostPaid: localEvent.host_payment_status === 'Paid',
+              otherExp: totalExp - vanCost - hostPayExp, profit, cameGuests: checkedInGuests }} />
+        )}
 
         {/* ── MONEY: totals, expenses, host payment ── */}
         {tab === 'money' && (<>
@@ -1250,6 +1285,9 @@ export default function Dashboard() {
     if (t === 'calendar' || t === 'bookings' || t === 'operations') setActiveTab(t)
     const night = q.get('night'), date = q.get('date')
     if (night) {
+      const bk = q.get('booking')
+      if (bk) panelFocus.booking = bk
+      if (t === 'plan' || t === 'bookings' || t === 'money' || t === 'review') panelFocus.tab = t
       setActiveTab('calendar')
       setOpenNightId(night)
       if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) { setCalYear(Number(date.slice(0, 4))); setCalMonth(Number(date.slice(5, 7)) - 1) }
@@ -1619,6 +1657,7 @@ export default function Dashboard() {
       {/* Day panel */}
       {selectedEvent && activeTab==='calendar' && (
         <DayPanel
+          key={selectedEvent.id + (/booking=|tab=review/.test(searchKey) ? searchKey : '')}
           event={selectedEvent}
           onClose={() => setSelectedEvent(null)}
           onUpdate={loadEvents}

@@ -1,3 +1,4 @@
+import { loadAnswers } from '@/lib/nightAnswers'
 import { joinTodos } from '@/lib/nightJoin'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { BCC_PRODUCT_SLUG, bangkokNow, isCancelledEvent } from '@/lib/bookingAvailability'
@@ -88,24 +89,20 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
     }
   }
 
-  // 🟠 Guests waiting on you.
-  const { data: opts } = await db.from('booking_options').select('event_id, status, sent_at').in('status', ['sent', 'chosen'])
-  const optsByNight = new Map<string, { chosen: number; waiting: number; oldest: string }>()
-  for (const o of (opts ?? []) as any[]) {
-    const x = optsByNight.get(o.event_id) ?? { chosen: 0, waiting: 0, oldest: o.sent_at }
-    if (o.status === 'chosen') x.chosen++
-    else x.waiting++
-    if (o.sent_at < x.oldest) x.oldest = o.sent_at
-    optsByNight.set(o.event_id, x)
-  }
-  for (const [eventId, x] of Array.from(optsByNight.entries())) {
-    const n = nightById.get(eventId)
+  // 🟠 Guests waiting on you: one line per guest, with what they answered.
+  // Answers settled in the last 48 h are listed apart, as done.
+  const anyNight = new Map(((nightsRaw ?? []) as any[]).map((n) => [n.id, n]))
+  const answers = await loadAnswers(db, { now }).catch(() => [])
+  const answersDone: { id: string; title: string; detail: string; href: string }[] = []
+  for (const a of answers) {
+    const n = anyNight.get(a.eventId)
     const label = n ? `${n.night_name}, ${dateLabel(n.event_date)}` : 'a night'
-    if (x.chosen) todo.push({ id: `opt-${eventId}`, level: 'orange', title: `${x.chosen} guest choice${x.chosen === 1 ? '' : 's'} to approve`, detail: label, href: nightHref(eventId, n?.event_date), action: 'Review' })
-    if (x.waiting) {
-      const hoursLeft = Math.max(0, Math.round(48 - (now.getTime() - Date.parse(x.oldest)) / 3600_000))
-      todo.push({ id: `wait-${eventId}`, level: 'orange', title: `${x.waiting} guest${x.waiting === 1 ? '' : 's'} haven’t chosen yet`, detail: `${label} · becomes credit in ~${hoursLeft} h`, href: nightHref(eventId, n?.event_date), action: 'Send link' })
-    }
+    const href = `${nightHref(a.eventId, n?.event_date)}&tab=bookings&booking=${a.bookingId}`
+    const who = `${a.guestName} (${a.quantity})`
+    const what = a.flag.replace(/^\S+\s/, '')
+    if (a.state === 'chosen') todo.push({ id: `opt-${a.optionId}`, level: 'orange', title: `${who}: ${what}`, detail: label, href, action: 'Approve' })
+    else if (a.state === 'waiting') todo.push({ id: `wait-${a.optionId}`, level: 'orange', title: `${who} hasn’t answered yet`, detail: `${label} · ${what}`, href, action: 'Send link' })
+    else answersDone.push({ id: `done-${a.optionId}`, title: `${who}: ${what}`, detail: label, href })
   }
 
   // 🟡 Hosts waiting on you.
@@ -135,6 +132,13 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
         todo.push({ id: `pay-${n.id}-${rep.host_user_id}`, level: 'yellow', title: `Pay ${rep.host_name} ${baht(amt)}`, detail: label, href: `/dashboard/reports/${n.id}`, action: 'Mark paid' })
       }
     }
+  }
+  // A finished night whose host reports are all in, waiting for your review.
+  for (const n of recent) {
+    if (n.operation_verdict !== 'Completed') continue
+    const hosts = nightHosts(n)
+    const inSet = new Set(((hrep ?? []) as any[]).filter((r) => r.event_id === n.id && r.status === 'submitted').map((r) => r.host_name))
+    if (hosts.length && hosts.every((h) => inSet.has(h))) todo.push({ id: `review-${n.id}`, level: 'yellow', title: `Review ${n.night_name}`, detail: `${dateLabel(n.event_date)} · host report${hosts.length === 1 ? '' : 's'} in`, href: `${nightHref(n.id, n.event_date)}&tab=review`, action: 'Review' })
   }
   // Nights of the last 3 days with guests but no venue guest counts (to settle with venues).
   try {
@@ -257,7 +261,7 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   const order: Level[] = ['red', 'orange', 'yellow', 'blue']
   todo.sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level))
   return {
-    today, now: now.toISOString(), tonight, todo, next7, activity,
+    today, now: now.toISOString(), tonight, todo, answersDone, next7, activity,
     numbers: {
       week: { guests: sum(thisWeek, (r) => r.guestsBooked), revenue: sum(thisWeek, (r) => r.revenueTotal), lastGuests: sum(lastWeek, (r) => r.guestsBooked), lastRevenue: sum(lastWeek, (r) => r.revenueTotal) },
       month: { revenue: sum(thisMonth, (r) => r.revenueTotal), lastRevenue: sum(lastMonthSoFar, (r) => r.revenueTotal) },

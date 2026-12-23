@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { BCC_PRODUCT_SLUG, bangkokNow, isCancelledEvent } from '@/lib/bookingAvailability'
 import { cancelBooking, rescheduleBooking, seatsTaken } from '@/lib/bookingActions'
-import { nightOn, proposeDate } from '@/lib/bookingOptions'
+import { nightOn, optionLink, proposeDate } from '@/lib/bookingOptions'
 import { loadBccInstancesByIds } from '@/lib/waitlist/bccInstances'
 import { otaNightName, otaNightSlug } from '@/lib/ota-import/nights'
 import { addDaysISO } from '@/lib/dates'
@@ -111,7 +111,7 @@ export async function loadChange(db: SupabaseClient, table: BookingTable, id: st
   const active = ota ? !GONE.includes(b.booking_status ?? '') : b.status === 'confirmed'
   const quantity = b.quantity ?? 1
   const dates = active ? await ownerMoveDates(db, night?.id ?? '', quantity, now) : []
-  const { data: open } = ota ? { data: null } : await db.from('booking_options').select('id, reason, status, proposed_event_id, sent_at').eq('booking_id', id).in('status', ['sent', 'chosen']).maybeSingle()
+  const { data: open } = ota ? { data: null } : await db.from('booking_options').select('id, reason, status, proposed_event_id, sent_at, allowed, choice, preferred_date, preference_note, chosen_at, token, event_id').eq('booking_id', id).in('status', ['sent', 'chosen']).maybeSingle()
   return {
     table, id,
     booking: {
@@ -126,7 +126,8 @@ export async function loadChange(db: SupabaseClient, table: BookingTable, id: st
     refundOwed: ota && b.booking_status === 'didnt_happen_refund_owed',
     refundLocked: refundLocked(b.event_date, now),
     canCredit: !ota && active && Number(b.total_paid ?? 0) > 0,
-    openOption: open ?? null,
+    openOption: open ? await describeOption(db, open as any, now) : null,
+    lastOption: ota ? null : await lastSettled(db, id),
     today: bangkokNow(now).date,
     dates,
   }
@@ -265,4 +266,22 @@ export async function credit(db: SupabaseClient, table: BookingTable, id: string
     email = mailErr ? 'failed' : 'sent'
   }
   return { status: 200, ok: true, amount, email }
+}
+
+// "Where it stands": the open link (if any), its answer and time left.
+async function describeOption(db: SupabaseClient, o: any, now: Date) {
+  const ids = [o.proposed_event_id].filter(Boolean)
+  const { data } = ids.length ? await db.from('event_dates').select('id, event_date, night_name').in('id', ids) : { data: [] as any[] }
+  const p = ((data ?? []) as any[])[0]
+  const hoursLeft = Math.max(0, Math.round(48 - (now.getTime() - Date.parse(o.sent_at)) / 3600_000))
+  return {
+    id: o.id, reason: o.reason, status: o.status, sentAt: o.sent_at, allowed: o.allowed ?? null, choice: o.choice ?? null,
+    preferredDate: o.preferred_date ?? null, note: o.preference_note ?? null, chosenAt: o.chosen_at ?? null, eventId: o.event_id,
+    proposed: p ? { date: p.event_date, nightName: p.night_name } : null, link: optionLink(o.token), hoursLeft,
+  }
+}
+async function lastSettled(db: SupabaseClient, bookingId: string) {
+  const { data } = await db.from('booking_options').select('resolution, resolved_at, resolved_note, reason').eq('booking_id', bookingId).eq('status', 'resolved').order('resolved_at', { ascending: false }).limit(1)
+  const r = ((data ?? []) as any[])[0]
+  return r ? { resolution: r.resolution, at: r.resolved_at, by: r.resolved_note } : null
 }

@@ -110,6 +110,28 @@ export default function MissionControl({ name }: { name?: string | null }) {
               ))}
             </div>
           )}
+          {(d.answersDone ?? []).length > 0 && (
+            <div className="mt-5">
+              <div className="mb-2 flex items-center gap-2 text-xs text-white/60">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                Settled with guests · last 48 h
+              </div>
+              <ul className={`${card} divide-y divide-white/[0.06] overflow-hidden`}>
+                {d.answersDone.map((t: any) => (
+                  <li key={t.id}>
+                    <Link href={t.href} className="flex items-center gap-3 px-4 py-3 transition hover:bg-white/[0.04]">
+                      <span className="h-8 w-[3px] shrink-0 rounded-full bg-emerald-400" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words text-sm font-medium leading-snug text-emerald-200">✓ {t.title}</span>
+                        <span className="block truncate text-xs text-white/50">{t.detail}</span>
+                      </span>
+                      <span className="shrink-0 text-xs text-white/60">Open →</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
 
         {/* Tonight (first on phones) */}
