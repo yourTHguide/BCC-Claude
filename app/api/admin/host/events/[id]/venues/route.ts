@@ -7,7 +7,8 @@ import { canWorkNight } from '@/lib/hostReports'
 export const dynamic = 'force-dynamic'
 
 // Guests at each venue, counted by the host on arrival (the number we settle
-// with the venue). Each host counts their own guests; hosts are not counted.
+// with the venue). Each host counts the whole group still together, not just
+// their own van; hosts are not counted. Counts are never added (lib/venueCounts).
 //   GET  → { open, counts: { venue1: { guests, at } … } } for this host
 //   POST { venueKey, guests } → saved at once (from the night itself on)
 

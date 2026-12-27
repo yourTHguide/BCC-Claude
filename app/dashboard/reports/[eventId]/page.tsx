@@ -84,6 +84,53 @@ function HostReport({ r, suggested, busy, act }: { r: any; suggested: number; bu
   )
 }
 
+// Every host counts the whole group, so the counts are readings of the same
+// people: one number per venue, never added. If they differ, the owner picks.
+function VenueCounts({ venues, busy, act }: { venues: any[]; busy: string; act: (label: string, body: object, ok: string) => void }) {
+  const [edit, setEdit] = useState<{ key: string; value: string } | null>(null)
+  const hosts = Array.from(new Set(venues.flatMap((v) => v.byHost.map((h: any) => h.host)))) as string[]
+  const save = (v: any, guests: number | null) => { setEdit(null); act(`vc${v.key}`, { action: 'set_venue_count', venueKey: v.key, guests }, guests == null ? `${v.venue}: back to the hosts’ count.` : `${v.venue}: ${guests} guests to settle.`) }
+  const small = 'rounded-full border border-white/20 px-3 py-1.5 text-xs font-semibold disabled:opacity-40'
+  const toPick = venues.filter((v) => v.state === 'differs').length
+  return (
+    <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm">
+      <h2 className="font-semibold">Guests at each venue</h2>
+      <p className="mt-1 text-xs text-white/60">Each host counts everyone in the group at each venue, hosts not included. Two hosts’ counts are never added together.</p>
+      {toPick > 0 && <p className="mt-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3">The hosts’ counts don’t match at {toPick === 1 ? 'one venue' : `${toPick} venues`}. Pick the right number.</p>}
+      <ul className="mt-2">
+        {venues.map((v, i) => (
+          <li key={v.key} className="border-t border-white/5 py-3 first:border-t-0">
+            <div className="flex items-baseline justify-between gap-3">
+              <b>{i + 1}. {v.venue}</b>
+              {v.settle != null ? <span className="whitespace-nowrap"><b className="text-lg">{v.settle}</b> guests</span>
+                : <span className="whitespace-nowrap text-amber-300">{v.state === 'differs' ? 'Pick one' : 'Not counted'}</span>}
+            </div>
+            <p className="mt-0.5 text-xs text-white/60">
+              {hosts.map((h) => { const c = v.byHost.find((x: any) => x.host === h); return `${h}: ${c ? c.guests : '—'}` }).join(' · ')}
+              {v.state === 'owner' && `${hosts.length ? ' · ' : ''}set by you`}
+            </p>
+            {edit?.key === v.key ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input autoFocus inputMode="numeric" aria-label={`Guests at ${v.venue}`} value={edit!.value} onChange={(e) => setEdit({ key: v.key, value: e.target.value.replace(/\D/g, '').slice(0, 3) })} className="h-9 w-20 rounded bg-white/10 px-2" />
+                <button disabled={!!busy || edit!.value === '' || Number(edit!.value) > 200} onClick={() => save(v, Number(edit!.value))} className={small}>Save</button>
+                <button onClick={() => setEdit(null)} className={small}>Cancel</button>
+              </div>
+            ) : (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {v.state === 'differs' && Array.from(new Set(v.byHost.map((h: any) => h.guests) as number[])).map((n) => (
+                  <button key={n} disabled={!!busy} onClick={() => save(v, n)} className="rounded-full bg-accent-primary px-3 py-1.5 text-xs font-semibold disabled:opacity-40">Use {n} ({v.byHost.filter((h: any) => h.guests === n).map((h: any) => h.host).join(' & ')})</button>
+                ))}
+                <button disabled={!!busy} onClick={() => setEdit({ key: v.key, value: v.settle != null ? String(v.settle) : '' })} className={small}>{v.settle != null ? 'Change' : 'Enter number'}</button>
+                {v.state === 'owner' && v.byHost.length > 0 && <button disabled={!!busy} onClick={() => save(v, null)} className={small}>Undo</button>}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export default function ReportDetailPage({ params }: { params: { eventId: string } }) {
   const [d, setD] = useState<any>(null)
   const [error, setError] = useState('')
@@ -130,33 +177,7 @@ export default function ReportDetailPage({ params }: { params: { eventId: string
           </div>
         )}
 
-        {d.venueCounts?.length > 0 && (
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm">
-            <h2 className="font-semibold">Guests at each venue</h2>
-            <p className="mt-1 text-xs text-white/50">Counted by the host on arrival — the number to settle with each venue. Hosts not included.</p>
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[420px] border-collapse">
-                <thead><tr className="text-left text-white/60">
-                  <th className="py-1 pr-3 font-semibold">Venue</th>
-                  {Array.from(new Set(d.venueCounts.flatMap((v: any) => v.byHost.map((h: any) => h.host)))).map((h: any) => <th key={h} className="py-1 pr-3 font-semibold">{h}</th>)}
-                  <th className="py-1 font-semibold">Total</th>
-                </tr></thead>
-                <tbody>
-                  {d.venueCounts.map((v: any, i: number) => {
-                    const hostsAll = Array.from(new Set(d.venueCounts.flatMap((x: any) => x.byHost.map((h: any) => h.host)))) as string[]
-                    return (
-                      <tr key={i} className="border-t border-white/5">
-                        <td className="py-2 pr-3">{i + 1}. {v.venue}</td>
-                        {hostsAll.map((h) => { const c = v.byHost.find((x: any) => x.host === h); return <td key={h} className="py-2 pr-3">{c ? <>{c.guests} <span className="text-xs text-white/45">{new Date(c.at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Bangkok' })}</span></> : <span className="text-white/35">—</span>}</td> })}
-                        <td className="py-2 font-semibold">{v.counted ? v.total : <span className="font-normal text-amber-300">not counted</span>}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
+        {d.venueCounts?.length > 0 && <VenueCounts venues={d.venueCounts} busy={busy} act={act} />}
 
         {d.reports.map((r: any) => <HostReport key={r.id} r={r} suggested={d.suggestedFee} busy={busy} act={act} />)}
 

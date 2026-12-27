@@ -282,7 +282,7 @@ test('an expense can carry several receipts (each uploaded on its own), up to 5'
   assert.equal(Object.keys(db.files).filter((k) => k.startsWith('host-receipts/')).length, 0)
 })
 
-test('guests at each venue: host counts on the night; owner sees per host + total', async () => {
+test('guests at each venue: host counts on the night; owner sees one number, never the hosts added', async () => {
   const venues = await import('../app/api/admin/host/events/[id]/venues/route.ts')
   // Before the night: closed.
   ev.event_date = day(2)
@@ -297,13 +297,32 @@ test('guests at each venue: host counts on the night; owner sees per host + tota
   const g = await call(venues.GET, 'GET')
   assert.deepEqual([g.json.counts.venue1.guests, g.json.byVenue.Levels], [7, 7])
   assert.equal(db.tables.venue_counts.length, 2)
-  // Another host on the night counts their own van.
+  // The second host counts the same whole group, and gets a different number.
   ev.host_assigned_2 = 'Boom'
   ;(globalThis as any).__admin = BOOM
   await call(venues.POST, 'POST', { venueKey: 'venue1', guests: 5 })
   ;(globalThis as any).__admin = { userId: 'o', role: 'owner', email: 'o@example.test', displayName: 'Guide' }
   const o = await call(review.GET, 'GET')
-  assert.deepEqual(o.json.venueCounts.map((v: any) => [v.venue, v.total, v.counted]), [['Levels', 12, true], ['Sugar Club', 6, true]])
+  const seen = async () => (await call(review.GET, 'GET')).json.venueCounts.map((v: any) => [v.venue, v.settle, v.state])
+  assert.deepEqual(o.json.venueCounts.map((v: any) => [v.venue, v.settle, v.state]), [['Levels', null, 'differs'], ['Sugar Club', 6, 'agreed']])
+  // The owner picks; hosts' own counts stay as they were.
+  assert.equal((await call(review.POST, 'POST', { action: 'set_venue_count', venueKey: 'venue1', guests: 7 })).status, 200)
+  assert.deepEqual(await seen(), [['Levels', 7, 'owner'], ['Sugar Club', 6, 'agreed']])
+  assert.deepEqual(db.tables.venue_counts.map((v: any) => v.guests).sort(), [5, 6, 7])
+  // Picking again replaces it; undo goes back to the hosts.
+  await call(review.POST, 'POST', { action: 'set_venue_count', venueKey: 'venue1', guests: 0 })
+  assert.deepEqual((await seen())[0], ['Levels', 0, 'owner'])
+  assert.equal(db.tables.venue_settled.length, 1)
+  await call(review.POST, 'POST', { action: 'set_venue_count', venueKey: 'venue1', guests: null })
+  assert.deepEqual((await seen())[0], ['Levels', null, 'differs'])
+  for (const bad of [{ venueKey: 'venue3', guests: 5 }, { venueKey: 'x', guests: 5 }, { venueKey: 'venue1', guests: -1 }, { venueKey: 'venue1', guests: 1.5 }, { venueKey: 'venue1' }, { venueKey: 'venue1', guests: '' }])
+    assert.equal((await call(review.POST, 'POST', { action: 'set_venue_count', ...bad })).status, 400, JSON.stringify(bad))
+  // Same number from both hosts: that number, not double.
+  ;(globalThis as any).__admin = BOOM
+  await call(venues.POST, 'POST', { venueKey: 'venue1', guests: 7 })
+  assert.equal((await call(review.POST, 'POST', { action: 'set_venue_count', venueKey: 'venue1', guests: 1 })).status, 403, 'hosts cannot set it')
+  ;(globalThis as any).__admin = { userId: 'o', role: 'owner', email: 'o@example.test', displayName: 'Guide' }
+  assert.deepEqual((await seen())[0], ['Levels', 7, 'agreed'])
 })
 
 test('report needs guests at every route venue (0 allowed); counts are shared with the Brief tab count', async () => {

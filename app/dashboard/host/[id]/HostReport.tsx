@@ -118,7 +118,7 @@ export default function HostReport({ eventId, canStart, onSubmitted }: { eventId
 
       <div style={card}>
         <p style={head}>Venues · guests required <span style={{ color: '#FF4D6D' }} aria-hidden="true">*</span></p>
-        {stops.length > 0 && <p style={{ fontSize: '12px', color: 'rgba(255,255,255,0.5)', margin: '-4px 0 10px' }}>Enter how many guests came into each venue (0 if none). Counts from the Brief tab are filled in already. Comments are optional.</p>}
+        {stops.length > 0 && <p style={{ fontSize: '12px', color: 'rgba(255,255,255,0.5)', margin: '-4px 0 10px' }}>Enter how many guests from the whole group came into each venue, not just your van (0 if none). Counts from the Brief tab are filled in already. Comments are optional.</p>}
         {r.venues.length === 0 && <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.4)' }}>No route was set for this night.</p>}
         {r.venues.map((v: any, i: number) => {
           const stop = stopFor(v.venue)

@@ -80,3 +80,13 @@ test('9 AM digest emails the list only when something is waiting; mission contro
   ;(globalThis as any).__admin = { userId: 'h', role: 'staff', displayName: 'Ice' }
   assert.equal((await mc.GET()).status, 403)
 })
+
+test('hosts’ venue counts differ: to-do until the owner picks; equal counts need nothing', async () => {
+  const count = (host: string, key: string, venue: string, guests: number) => db.insertRow('venue_counts', { event_id: 'p1', host_user_id: host, host_name: host, venue_key: key, venue, guests })
+  count('JJ', 'venue1', 'DOTF', 20); count('Boom', 'venue1', 'DOTF', 21)
+  count('JJ', 'venue2', 'Havana', 18); count('Boom', 'venue2', 'Havana', 18)
+  const todo = async () => (await buildMissionControl(db as any, NOW)).todo.find((t) => t.id === 'vd-p1')
+  assert.match((await todo())!.title, /don’t match: DOTF$/)
+  db.insertRow('venue_settled', { event_id: 'p1', venue_key: 'venue1', venue: 'DOTF', guests: 21 })
+  assert.equal(await todo(), undefined)
+})

@@ -1,3 +1,4 @@
+import { venuesToPick } from '@/lib/venueCounts'
 import { loadAnswers } from '@/lib/nightAnswers'
 import { joinTodos } from '@/lib/nightJoin'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -149,6 +150,17 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
       for (const n of past.filter((x) => !counted.has(x.id))) todo.push({ id: `vc-${n.id}`, level: 'yellow', title: 'No guest counts at the venues', detail: `${n.night_name}, ${dateLabel(n.event_date)} — ask ${hostLabel(n)} before settling`, href: `/dashboard/reports/${n.id}`, action: 'Open' })
     }
   } catch { /* table not on this database yet */ }
+  // Two hosts counted the same group differently: the owner picks the number.
+  if (recentIds.length) {
+    const [{ data: vcs }, { data: vset }] = await Promise.all([
+      db.from('venue_counts').select('event_id, venue_key, venue, guests').in('event_id', recentIds),
+      db.from('venue_settled').select('event_id, venue_key, guests').in('event_id', recentIds),
+    ])
+    for (const n of recent.filter((x) => x.event_date < today)) {
+      const pick = venuesToPick(((vcs ?? []) as any[]).filter((v) => v.event_id === n.id), ((vset ?? []) as any[]).filter((v) => v.event_id === n.id))
+      if (pick.length) todo.push({ id: `vd-${n.id}`, level: 'yellow', title: `Hosts’ guest counts don’t match: ${pick.join(', ')}`, detail: `${n.night_name}, ${dateLabel(n.event_date)}`, href: `/dashboard/reports/${n.id}`, action: 'Pick' })
+    }
+  }
 
   const invites = await loadInviteViews(db, {}, now).catch(() => [])
   const earnedByHost = new Map<string, number>()
