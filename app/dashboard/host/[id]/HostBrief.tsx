@@ -96,7 +96,7 @@ export default function HostBrief({ event, headcount, onTab, expenseCount = 0, r
 
       <div style={card}>
         <p style={head}>Route</p>
-        {route.length > 0 && <p style={{ fontSize: '12px', lineHeight: 1.5, color: 'rgba(255,255,255,0.65)', margin: '-2px 0 6px' }}>{vc?.open === false ? 'Guest counts open on the night.' : 'Count heads when you arrive at each bar — this is the number we settle with the venue. Guests only, not hosts.'}</p>}
+        {route.length > 0 && <p style={{ fontSize: '12px', lineHeight: 1.5, color: 'rgba(255,255,255,0.65)', margin: '-2px 0 6px' }}>{vc?.open === false ? 'Guest counts open on the night.' : 'Count everyone in the group when you arrive at each bar, not just your van. With two hosts, you both count the whole group. Guests only, not hosts.'}</p>}
         {route.length ? (
           <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {route.map((v, i) => (

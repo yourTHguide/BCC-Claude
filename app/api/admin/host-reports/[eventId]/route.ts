@@ -4,7 +4,8 @@ import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { loadDoorGuests } from '@/lib/doorList'
 import { suggestedHostFee } from '@/lib/operator/eventOps'
-import { HOST_EXPENSE_CATEGORIES } from '@/lib/hostReports'
+import { HOST_EXPENSE_CATEGORIES, VENUE_KEYS } from '@/lib/hostReports'
+import { settleVenue } from '@/lib/venueCounts'
 import { hostPay, syncNightHostPay } from '@/lib/hostPayout'
 import { nightHosts } from '@/lib/nightHosts'
 
@@ -18,6 +19,8 @@ export const dynamic = 'force-dynamic'
 //   set_fee   { reportId, amount } → that host's fee
 //   waive_report { hostName }     → no report needed from that host (the owner
 //                                   hosted with them, or it's too late to ask)
+//   set_venue_count { venueKey, guests } → the one number to settle with that
+//                                     venue (guests: null → back to the hosts' count)
 //   mark_paid { reportId }          → only once their report is in, the fee is
 //                                     set and none of their expenses is waiting
 // The night's totals (host_fee_final / host_payment_status, used by Closeout
@@ -25,7 +28,7 @@ export const dynamic = 'force-dynamic'
 
 async function load(db: any, eventId: string) {
   const { data: ev, error } = await db.from('event_dates')
-    .select('id, event_date, night_name, night_slug, host_assigned, host_assigned_2, extra_hosts, host_fee_final, host_payment_status')
+    .select('id, event_date, night_name, night_slug, host_assigned, host_assigned_2, extra_hosts, venue_route, host_fee_final, host_payment_status')
     .eq('id', eventId).maybeSingle()
   if (error || !ev) return null
   const [{ guests }, { data: reports }, { data: expenses }] = await Promise.all([
@@ -34,7 +37,9 @@ async function load(db: any, eventId: string) {
     db.from('host_expenses').select('*').eq('event_id', ev.id).order('created_at', { ascending: true }),
   ])
   const { data: vcs } = await db.from('venue_counts').select('venue_key, venue, host_name, guests, updated_at').eq('event_id', ev.id)
-  return { ev, guests: guests ?? [], reports: (reports ?? []) as any[], expenses: (expenses ?? []) as any[], venueCounts: (vcs ?? []) as any[] }
+  // Empty until the venue_settled table is on this database.
+  const { data: settled } = await db.from('venue_settled').select('venue_key, guests').eq('event_id', ev.id)
+  return { ev, guests: guests ?? [], reports: (reports ?? []) as any[], expenses: (expenses ?? []) as any[], venueCounts: (vcs ?? []) as any[], settled: (settled ?? []) as any[] }
 }
 
 const pendingOf = (expenses: any[], hostUserId: string) => expenses.filter((e) => e.host_user_id === hostUserId && e.status === 'pending').length
@@ -65,11 +70,13 @@ export async function GET(_req: NextRequest, { params }: { params: { eventId: st
     suggestedFee: Math.round(suggestedHostFee(checkedIn) / Math.max(1, hosts.length)),
     reports,
     waitingFor: hosts.filter((h) => !d.reports.some((r) => r.host_name === h)),
-    // Guests at each venue (what we settle with the venue): per host + total.
-    venueCounts: ['venue1', 'venue2', 'venue3', 'venue4'].map((k) => {
+    // Guests at each venue: each host's count of the whole group, and the one
+    // number to settle (never the hosts added together).
+    venueCounts: VENUE_KEYS.map((k) => {
       const rows = d.venueCounts.filter((c: any) => c.venue_key === k)
       const name = d.ev.venue_route?.[k] || rows[0]?.venue
-      return name ? { venue: name, byHost: rows.map((c: any) => ({ host: c.host_name, guests: c.guests, at: c.updated_at })), total: rows.reduce((s: number, c: any) => s + c.guests, 0), counted: rows.length > 0 } : null
+      const s = settleVenue(rows.map((c: any) => c.guests), d.settled.find((x: any) => x.venue_key === k)?.guests)
+      return name ? { key: k, venue: name, byHost: rows.map((c: any) => ({ host: c.host_name, guests: c.guests, at: c.updated_at })), settle: s.guests, state: s.state } : null
     }).filter(Boolean),
     canWaive: hosts.filter((h) => !d.reports.some((r) => r.host_name === h && r.status === 'submitted')),
     expenses: d.expenses.map((e) => ({ id: e.id, hostName: e.host_name, category: e.category, note: e.note, amount: e.amount, status: e.status, reviewNote: e.review_note, hasReceipt: !!e.receipt_path, receipts: (e.receipt_path ? 1 : 0) + (e.extra_receipts ?? []).length, createdAt: e.created_at })),
@@ -111,6 +118,23 @@ export async function POST(req: NextRequest, { params }: { params: { eventId: st
     }
     await db.from('host_expenses').update({ expense_id: (led as any).id }).eq('id', exp.id)
     console.log(`[host-report] ${who} approved ฿${exp.amount} (${exp.host_name}, ${d.ev.event_date})`)
+    return NextResponse.json({ ok: true })
+  }
+
+  if (body.action === 'set_venue_count') {
+    const key = String(body.venueKey ?? '')
+    const venue = VENUE_KEYS.includes(key) ? String(d.ev.venue_route?.[key] || d.venueCounts.find((c: any) => c.venue_key === key)?.venue || '').trim() : ''
+    if (!venue) return NextResponse.json({ error: 'Unknown venue.' }, { status: 400 })
+    if (body.guests === null) {
+      const { error } = await db.from('venue_settled').delete().eq('event_id', d.ev.id).eq('venue_key', key)
+      if (error) return NextResponse.json({ error: 'Could not save. Try again.' }, { status: 500 })
+      return NextResponse.json({ ok: true })
+    }
+    const guests = body.guests
+    if (typeof guests !== 'number' || !Number.isInteger(guests) || guests < 0 || guests > 200) return NextResponse.json({ error: 'Enter the number of guests (0–200).' }, { status: 400 })
+    const { error } = await db.from('venue_settled').upsert({ event_id: d.ev.id, venue_key: key, venue, guests, set_by: who, updated_at: new Date().toISOString() }, { onConflict: 'event_id,venue_key' })
+    if (error) return NextResponse.json({ error: 'Could not save. Try again.' }, { status: 500 })
+    console.log(`[host-report] ${who} set ${venue} to ${guests} guests for ${d.ev.event_date}`)
     return NextResponse.json({ ok: true })
   }
 

@@ -70,6 +70,7 @@ Owner's choice 9 Dec 2026: first slice only, nothing removed yet.
 ## Host report
 
 - Hosts must enter guests per venue for every route stop (0 allowed) before submitting. Same numbers as the live count on the Brief tab (`venue_counts`). From branch `bcc/ops-phase1`.
+- Every host counts the whole group at each venue, not just their van (owner, 27 Dec 2026). Counts are never added: same number = settled; different = the owner picks on the report page (Mission Control to-do until then). The owner can also set a missing or wrong number (`venue_settled`, migration `20261227000001_venue_settled.sql`, to apply before release).
 
 ## Ops plan (owner decisions 8 Dec 2026)
 
