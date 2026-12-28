@@ -25,6 +25,16 @@ const STATUS: Record<string, string> = { confirmed: 'Booked', booked: 'Booked', 
 const CHOICE_LABEL: Record<string, string> = { refund: 'Cancel & refund', credit: 'Save as credit', move: 'Reschedule' }
 const RESOLVED: Record<string, string> = { refunded: 'Refunded', moved: 'Moved', credited: 'Kept as credit' }
 
+// Deadline for paying the difference, as an ISO time. Bangkok is UTC+7 all year.
+const HOUR = 3600_000
+function deadlineISO(when: 'tomorrow' | '24h' | 'other', other: string): string | null {
+  if (when === '24h') return new Date(Date.now() + 24 * HOUR).toISOString()
+  if (when === 'other') { const t = new Date(`${other}:00+07:00`); return other && !Number.isNaN(t.getTime()) ? t.toISOString() : null }
+  const tomorrow = new Date(Date.now() + 7 * HOUR + 24 * HOUR).toISOString().slice(0, 10)
+  return new Date(`${tomorrow}T18:00:00+07:00`).toISOString()
+}
+const bkk = (iso: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(iso))
+
 type Path = 'choose' | 'do'
 type DoAction = 'move' | 'refund' | 'credit'
 
@@ -43,6 +53,9 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
   const [message, setMessage] = useState('')
   const [override, setOverride] = useState(false)
   const [force, setForce] = useState(false)
+  const [charge, setCharge] = useState(true)    // move: pay the difference first, or free
+  const [when, setWhen] = useState<'tomorrow' | '24h' | 'other'>('tomorrow')
+  const [other, setOther] = useState('')
 
   const load = useCallback(async () => {
     const r = await fetch(url, { cache: 'no-store' }).catch(() => null)
@@ -79,19 +92,36 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
 
   async function doIt() {
     const date = dateFor(pick)
-    const ask = doAction === 'move' ? `Move ${b.guestName} to ${pretty(pick)} now?`
+    const ask = doAction === 'move' ? `Move ${b.guestName} to ${date ? pretty(date.date) : ''} now?`
       : doAction === 'refund' ? (ota ? `Mark ${b.guestName}'s booking as refund owed on ${b.sourceLabel}?` : `Cancel and refund ${baht(b.paid)} to ${b.guestName}? This can't be undone.`)
         : `Cancel and keep ${baht(b.paid)} as credit for ${b.guestName}?`
     if (!confirm(ask)) return
     const j = await post({ action: doAction, override, force, message: message || null, targetEventId: date?.eventId ?? null, targetDate: date && !date.eventId ? date.date : null })
     if (!j) return
     setDone(
-      doAction === 'refund' ? (j.todo ?? (j.refundMode === 'manual' ? 'Cancelled. Send the refund by hand (no card payment on file).' : 'Cancelled and refunded to the card.') + mailNote(j))
+      doAction === 'refund' ? (j.todo ?? (j.refundMode === 'manual' ? 'Cancelled. Send the refund by hand (no card payment on file).' : 'Cancelled and refunded to the card.') + mailNote(j) + (j.warning ? ` ⚠ ${j.warning}` : ''))
         : doAction === 'move' ? `Moved to ${pretty(j.eventDate)}.${mailNote(j)}${j.platformTodo ? ' ' + j.platformTodo : ''}`
           : `Saved as ${baht(j.amount)} credit for 12 months.${mailNote(j)}`,
     )
     setPick(''); setMessage(''); setOverride(false); setForce(false)
     await load()
+  }
+
+  async function sendCharge() {
+    const deadline = deadlineISO(when, other)
+    if (!deadline) { setError('Choose the date and time to hold the seat until.'); return }
+    if (!confirm(`Ask ${b.guestName} to pay ${baht(diff)} by ${bkk(deadline)}? They move to ${pretty(picked.date)} once they pay.`)) return
+    const j = await post({ action: 'charge', targetEventId: picked.eventId, deadline, force, message: message || null })
+    if (!j) return
+    setDone(j.email === 'sent' ? `Request for ${baht(j.amount)} sent.` : `Request ready, but ${j.email === 'no_email' ? 'there’s no email on file' : 'the email didn’t send'}. Copy the link below and send it yourself.`)
+    setPick(''); setMessage(''); setForce(false)
+    await load()
+    window.scrollTo({ top: 0 })
+  }
+  async function withdrawCharge() {
+    if (!confirm('Cancel this request? The guest stays on their current night.')) return
+    const j = await post({ action: 'withdraw_charge' })
+    if (j) { setDone('Request cancelled.'); await load() }
   }
 
   async function withdraw() {
@@ -108,6 +138,10 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
   const o = d.openOption
   const picked = dateFor(pick)
   const suggested = dateFor(suggest)
+  // Price of the picked night minus what they already paid (website only).
+  const diffRaw = !ota && picked?.eventId && !picked.past && picked.price ? picked.price * b.quantity - b.paid - b.creditUsed : 0
+  const diff = diffRaw >= 20 ? Math.round(diffRaw) : 0
+  const up = d.upgrade
   const toggle = (c: string) => setAllowed((a) => (a.includes(c) ? a.filter((x) => x !== c) : [...a, c]))
   const futureDates = d.dates.filter((x: any) => !x.past)
 
@@ -122,6 +156,20 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
       {/* Where it stands */}
       <section className={`${card} mt-4`}>
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/45">Where it stands</p>
+        {up && ['open', 'paid', 'moved', 'expired', 'declined', 'refunded'].includes(up.state) && (
+          <div className={`mt-3 space-y-2 rounded-xl border p-4 text-sm ${up.state === 'open' || up.state === 'paid' ? 'border-amber-300/40 bg-amber-400/10' : up.state === 'moved' ? 'border-emerald-400/40 bg-emerald-500/10' : 'border-white/15 bg-white/[0.04]'}`}>
+            <p className="font-semibold">{({ open: `Waiting for ${baht(up.amount)}`, paid: `${baht(up.amount)} paid, moving them now`, moved: `Paid ${baht(up.amount)} and moved`, expired: `Not paid by ${up.deadlineLabel}`, declined: 'They chose to keep their night', refunded: `${baht(up.amount)} refunded` } as any)[up.state]}</p>
+            {up.state === 'open' && <p>Moves to <b>{pretty(up.to.date)} · {up.to.nightName}</b> as soon as they pay. Seat held until <b>{up.deadlineLabel}</b>. If they don’t pay, they stay on {pretty(up.from.date)}.</p>}
+            {up.state === 'moved' && <p className="text-white/75">From {pretty(up.from.date)} to {pretty(up.to.date)}. {baht(up.oldPaid)} + {baht(up.amount)} = {baht(up.oldPaid + up.amount)}. A refund returns both payments.</p>}
+            {(up.state === 'expired' || up.state === 'declined') && <p className="text-white/75">Nothing changed, and the held seat is free again.</p>}
+            {up.state === 'open' && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button className={`${btn} border border-white/25`} onClick={() => { navigator.clipboard?.writeText(up.link); setDone('Payment link copied.') }}>Copy payment link</button>
+                <button disabled={busy} className={`${btn} border border-white/25`} onClick={withdrawCharge}>Cancel request</button>
+              </div>
+            )}
+          </div>
+        )}
         {o ? (
           <div className="mt-2 space-y-1 text-sm">
             {o.status === 'chosen' ? (
@@ -138,7 +186,7 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
           </div>
         ) : d.lastOption ? (
           <p className="mt-2 text-sm text-emerald-200">✓ {RESOLVED[d.lastOption.resolution] ?? 'Settled'} {d.lastOption.at ? `on ${pretty(d.lastOption.at.slice(0, 10))}` : ''} <span className="text-white/50">({(d.lastOption.by ?? '').replace(/^by /, '')})</span></p>
-        ) : (
+        ) : !up && (
           <p className="mt-2 text-sm text-white/55">{ota ? `Nothing sent from here. OTA guests are messaged in the ${b.sourceLabel} inbox.` : 'Nothing sent to the guest yet.'}</p>
         )}
       </section>
@@ -237,6 +285,35 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
                   )}
                   <label className="mt-2 flex items-center gap-2 text-xs text-white/50"><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Allow even if the night is full</label>
                   {ota && <p className="mt-1 text-xs text-white/50">Change the date on {b.sourceLabel} too.</p>}
+                  {diff > 0 && (
+                    <div className="mt-4 space-y-3">
+                      <div className="space-y-1 rounded-xl bg-white/[0.06] p-4 text-sm">
+                        <p className="flex justify-between text-white/80"><span>{picked.nightName}, {b.quantity} guest{b.quantity === 1 ? '' : 's'}</span><span>{baht(picked.price * b.quantity)}</span></p>
+                        <p className="flex justify-between text-white/80"><span>Already paid</span><span>−{baht(b.paid + b.creditUsed)}</span></p>
+                        <p className="flex items-baseline justify-between border-t border-white/15 pt-2 font-semibold"><span>Difference</span><span className="text-xl">{baht(diff)}</span></p>
+                      </div>
+                      <div role="radiogroup" aria-label="Charge the difference?" className="space-y-2">
+                        {([[true, 'Charge the difference', `They pay ${baht(diff)}, then they’re moved automatically`], [false, 'Move for free', 'No charge, moved straight away']] as const).map(([v, t, h]) => (
+                          <button key={t} type="button" role="radio" aria-checked={charge === v} onClick={() => setCharge(v)}
+                            className={`block w-full rounded-xl border-2 px-4 py-3 text-left ${charge === v ? 'border-accent-primary bg-accent-primary/15' : 'border-white/15'}`}>
+                            <span className="block text-sm font-semibold">{t}</span><span className="block text-xs text-white/70">{h}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {charge && (
+                        <div>
+                          <p className="text-sm font-semibold">Hold the seat until</p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {([['tomorrow', 'Tomorrow, 6 PM'], ['24h', '24 hours'], ['other', 'Other']] as const).map(([k, t]) => (
+                              <button key={k} type="button" aria-pressed={when === k} onClick={() => setWhen(k)} className={`${pill} ${when === k ? 'border-emerald-400/70 bg-emerald-500/15 text-white' : 'border-white/15 text-white/65'}`}>{t}</button>
+                            ))}
+                          </div>
+                          {when === 'other' && <input type="datetime-local" aria-label="Hold the seat until (Bangkok time)" value={other} onChange={(e) => setOther(e.target.value)} className="mt-2 rounded-lg border border-white/15 bg-transparent px-3 py-2 text-sm [color-scheme:dark]" />}
+                          {deadlineISO(when, other) && <p className="mt-1 text-xs text-white/55">{bkk(deadlineISO(when, other)!)} (Bangkok time)</p>}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
               {doAction === 'refund' && (
@@ -256,8 +333,8 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
                   className="w-full rounded-lg border border-white/15 bg-transparent px-3 py-2 text-sm" />
               )}
               <button disabled={busy || (doAction === 'move' && (!pick || (!!picked?.full && !force))) || (doAction === 'refund' && d.refundLocked && !override) || (doAction === 'credit' && (!d.canCredit || !b.email))}
-                onClick={doIt} className={`${btn} w-full py-3 ${doAction === 'refund' ? 'bg-rose-600' : 'bg-white/15'}`}>
-                {doAction === 'move' ? (pick ? `Move to ${pretty(pick)}` : 'Pick a night') : doAction === 'refund' ? (ota ? 'Mark refund owed' : `Cancel & refund ${baht(b.paid)}`) : `Save ${baht(b.paid)} as credit`}
+                onClick={doAction === 'move' && diff > 0 && charge ? sendCharge : doIt} className={`${btn} w-full py-3 ${doAction === 'refund' ? 'bg-rose-600' : doAction === 'move' && picked ? 'bg-accent-primary' : 'bg-white/15'}`}>
+                {doAction === 'move' ? (!picked ? 'Pick a night' : diff > 0 ? (charge ? `Send request for ${baht(diff)}` : `Move to ${pretty(picked.date)} for free`) : `Move to ${pretty(picked.date)}`) : doAction === 'refund' ? (ota ? 'Mark refund owed' : `Cancel & refund ${baht(b.paid)}`) : `Save ${baht(b.paid)} as credit`}
               </button>
               {o && <p className="text-xs text-white/50">Doing it here also closes the open link.</p>}
             </section>

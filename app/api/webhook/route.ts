@@ -11,6 +11,7 @@ import { resendFromHeader } from '@/lib/storefrontBrand'
 import { claimInvite } from '@/lib/hostInvites'
 import { ensureGuest, logActivity } from '@/lib/guests'
 import { consumeHold } from '@/lib/credit'
+import { completeUpgrade } from '@/lib/upgrades'
 
 
 export async function POST(req: NextRequest) {
@@ -54,6 +55,17 @@ export async function POST(req: NextRequest) {
     // Checkout finished but payment is still processing (e.g. PromptPay).
     // async_payment_succeeded will arrive when it is paid.
     return NextResponse.json({ received: true, pending: session.payment_status })
+  }
+
+  // The difference for moving an existing booking: changes that booking and
+  // never creates a new one. An error returns 500 so Stripe tries again.
+  if (meta?.flow === 'upgrade') {
+    try {
+      return NextResponse.json({ received: true, ...(await completeUpgrade(getServiceSupabase(), session)) })
+    } catch (err: any) {
+      console.error('Webhook upgrade error:', err)
+      return NextResponse.json({ error: 'upgrade_failed' }, { status: 500 })
+    }
   }
 
   try {

@@ -21,7 +21,7 @@ export class FakeDb {
     bnt_waitlist: [], bnt_waitlist_announcements: [], bnt_waitlist_deliveries: [],
     bnt_experience_inquiries: [], bnt_contact_messages: [],
     bokun_bookings: [], bokun_sync_runs: [], bokun_sync_log: [], ops_activity: [], venue_channels: [], venue_notices: [], host_invites: [], admin_users: [], booking_attendees: [], product_content: [],
-    host_reports: [], host_expenses: [], expenses: [], van_reminders: [], guests: [], guest_activity: [], booking_options: [], guest_credits: [], guest_login_codes: [], guest_sessions: [], review_requests: [], booking_change_requests: [], night_joins: [], academy_sections: [], academy_lessons: [], academy_progress: [], venue_counts: [], venue_settled: [],
+    host_reports: [], host_expenses: [], expenses: [], van_reminders: [], guests: [], guest_activity: [], booking_options: [], guest_credits: [], guest_login_codes: [], guest_sessions: [], review_requests: [], booking_change_requests: [], night_joins: [], academy_sections: [], academy_lessons: [], academy_progress: [], venue_counts: [], venue_settled: [], booking_upgrades: [],
   }
   failRules: FailRule[] = []
   from(table: string) {
@@ -202,6 +202,7 @@ export class Builder implements PromiseLike<any> {
     if (this.table === 'booking_change_requests' && (row.status ?? 'pending') === 'pending' && t.some((r) => r.booking_id === row.booking_id && r.status === 'pending')) return 'booking_change_requests_one_pending'
     if (this.table === 'review_requests' && t.some((r) => r.booking_id === row.booking_id)) return 'review_requests_booking_id_key'
     if (this.table === 'booking_options' && ['sent', 'chosen'].includes(row.status ?? 'sent') && t.some((r) => r.booking_id === row.booking_id && ['sent', 'chosen'].includes(r.status))) return 'booking_options_one_open'
+    if (this.table === 'booking_upgrades' && row.status === 'open' && t.some((r) => r.booking_id === row.booking_id && r.status === 'open')) return 'booking_upgrades_one_open'
     if (this.table === 'van_reminders' && t.some((r) => r.event_id === row.event_id && r.kind === row.kind)) return 'van_reminders_pkey'
     if (this.table === 'bookings' && row.host_invite_id && t.some((r) => r.host_invite_id === row.host_invite_id)) return 'bookings_host_invite_once'
     if (this.table === 'bookings' && row.stripe_session_id && t.some((r) => r.stripe_session_id === row.stripe_session_id)) return 'bookings_stripe_session_id_key'

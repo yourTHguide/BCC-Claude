@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { heldSeats } from '@/lib/heldSeats'
 
 // Booking availability rules shared by the calendar feed (/api/events) and
 // checkout (/api/create-checkout), so what guests can see and what they can
@@ -77,16 +78,18 @@ export async function seatsTaken(supabase: SupabaseClient, keys: SeatKey[]): Pro
   if (keys.length === 0) return taken
   const dates = Array.from(new Set(keys.map((k) => k.event_date)))
   const slugs = Array.from(new Set(keys.map((k) => k.night_slug)))
-  const [{ data: direct, error: e1 }, { data: ota, error: e2 }] = await Promise.all([
+  const [{ data: direct, error: e1 }, { data: ota, error: e2 }, held] = await Promise.all([
     supabase.from('bookings').select('event_date, night_slug, quantity')
       .in('event_date', dates).in('night_slug', slugs).eq('status', 'confirmed'),
     supabase.from('ota_bookings').select('event_date, night_slug, quantity, booking_status')
       .in('event_date', dates).in('night_slug', slugs),
+    heldSeats(supabase, dates), // guests paying the difference to move here
   ])
   if (e1 || e2) throw e1 ?? e2
   const add = (k: string, q: number | null) => taken.set(k, (taken.get(k) ?? 0) + (q ?? 0))
   for (const b of direct ?? []) add(`${b.event_date}|${b.night_slug}`, b.quantity)
   for (const o of ota ?? []) if (!OTA_SEAT_FREED.has(o.booking_status ?? '')) add(`${o.event_date}|${o.night_slug}`, o.quantity)
+  held.forEach((q, k) => add(k, q))
   return taken
 }
 
