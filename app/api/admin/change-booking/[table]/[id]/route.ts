@@ -3,6 +3,8 @@ import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { BOOKING_ACTION_ROLES } from '@/lib/bookingActions'
 import { offerChoice, cancelOption } from '@/lib/bookingOptions'
+import { createUpgrade } from '@/lib/upgrades'
+import { closeOpenUpgrade } from '@/lib/upgradeSeats'
 import { credit, loadChange, moveNow, propose, refund, refundDone, type BookingTable } from '@/lib/changeBooking'
 
 export const dynamic = 'force-dynamic'
@@ -17,6 +19,8 @@ export const maxDuration = 30
 //   credit       {}                         4. save as credit (website only)
 //   offer        { allowed[], proposedEventId?, message? }  let the guest choose (website)
 //   withdraw     {}                         cancel the open link
+//   charge       { targetEventId, deadline, message?, force? }  move once the guest pays the difference (website)
+//   withdraw_charge {}                      cancel that request
 const TABLES: BookingTable[] = ['bookings', 'ota_bookings']
 
 export async function GET(_req: NextRequest, { params }: { params: { table: string; id: string } }) {
@@ -56,6 +60,11 @@ export async function POST(req: NextRequest, { params }: { params: { table: stri
       case 'offer':
         if (table !== 'bookings') return NextResponse.json({ error: 'For OTA bookings, send the message in the platform inbox.' }, { status: 400 })
         r = await offerChoice(db, { bookingId: params.id, allowed: Array.isArray(body.allowed) ? body.allowed.map(String) : [], proposedEventId: target.targetEventId, message, by }); break
+      case 'charge':
+        if (table !== 'bookings') return NextResponse.json({ error: 'For OTA bookings, charge the difference on the platform.' }, { status: 400 })
+        r = await createUpgrade(db, { bookingId: params.id, targetEventId: target.targetEventId, deadline: body.deadline, message, force: body.force === true, by }); break
+      case 'withdraw_charge':
+        r = (await closeOpenUpgrade(db, params.id)) ? { status: 200, ok: true } : { status: 409, error: 'That request is already settled. Reload the page.' }; break
       case 'withdraw': r = await cancelOption(db, params.id); break
       default: return NextResponse.json({ error: 'Unknown action.' }, { status: 400 })
     }
@@ -65,6 +74,8 @@ export async function POST(req: NextRequest, { params }: { params: { table: stri
   }
   const { status, ...rest } = r
   // Settled here: an open choice link for this booking no longer applies.
-  if (status === 200 && table === 'bookings' && ['refund', 'move', 'credit'].includes(body.action)) await cancelOption(db, params.id).catch(() => null)
+  if (status === 200 && table === 'bookings' && ['refund', 'move', 'credit', 'charge'].includes(body.action)) await cancelOption(db, params.id).catch(() => null)
+  // And a choice link replaces an open pay-the-difference request.
+  if (status === 200 && table === 'bookings' && ['offer', 'propose'].includes(body.action)) await closeOpenUpgrade(db, params.id)
   return NextResponse.json(rest, { status })
 }

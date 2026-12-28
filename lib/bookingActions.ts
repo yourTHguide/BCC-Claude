@@ -12,6 +12,8 @@ import { resendFromHeader, brandFor } from '@/lib/storefrontBrand'
 import type { Storefront } from '@/lib/storefront'
 import type { AdminRole } from '@/lib/admin-auth'
 import { bangkokToday } from '@/lib/dates'
+import { heldSeats } from '@/lib/heldSeats'
+import { closeOpenUpgrade, paidUpgrades, refundUpgrade, type PaidUpgrade } from '@/lib/upgradeSeats'
 import { generateBookingUpdateEmail, bookingUpdateSubject, themeForNight, type RefundMode } from '@/emails/booking-update'
 
 export const BOOKING_ACTION_ROLES: AdminRole[] = ['owner']
@@ -61,13 +63,14 @@ async function mailGuest(booking: any, subject: string, html: string): Promise<'
 
 // Seats already taken on an event: website bookings + counted OTA bookings.
 export async function seatsTaken(db: Db, ev: { id: string; event_date: string; night_slug: string }, excludeBookingId?: string): Promise<number> {
-  const [{ data: web }, { data: ota }] = await Promise.all([
+  const [{ data: web }, { data: ota }, held] = await Promise.all([
     db.from('bookings').select('id, quantity, status').eq('event_id', ev.id).eq('status', 'confirmed'),
     db.from('ota_bookings').select('quantity, booking_status').eq('event_date', ev.event_date).eq('night_slug', ev.night_slug),
+    heldSeats(db, [ev.event_date], { excludeBookingId }),
   ])
   const w = (web ?? []).filter((b: any) => b.id !== excludeBookingId).reduce((s: number, b: any) => s + (b.quantity ?? 1), 0)
   const o = (ota ?? []).filter((b: any) => !['refunded', 'didnt_happen_refund_owed'].includes(b.booking_status ?? '')).reduce((s: number, b: any) => s + (b.quantity ?? 1), 0)
-  return w + o
+  return w + o + (held.get(`${ev.event_date}|${ev.night_slug}`) ?? 0)
 }
 
 // ─── Reschedule one booking ────────────────────────────────────────────────
@@ -144,6 +147,7 @@ export async function rescheduleBooking(db: Db, input: RescheduleInput): Promise
     })
     .eq('id', bookingId)
   if (updateError) return fail(500, 'Failed to update booking')
+  await closeOpenUpgrade(db, bookingId) // moved another way: an open pay-the-difference request no longer applies
 
   let email: 'sent' | 'no_email' | 'failed' | 'skipped' = 'skipped'
   if (notify) {
@@ -187,9 +191,17 @@ export async function cancelBooking(db: Db, input: CancelInput): Promise<ActionR
   const effective: RefundMode = mode ?? (booking.stripe_payment_id ? 'stripe' : 'none')
   const refundNote = cleanMessage(input.refundNote)
   let refundId: string | null = null
+  // A guest who paid the difference to move has a second card payment.
+  const upgradeProblems: string[] = []
+  const upgradeRefunds: string[] = []
 
   if (effective === 'stripe') {
     if (!booking.stripe_payment_id) return fail(400, 'This booking has no Stripe payment on file. Choose "Refund manually" or "No refund".')
+    let extra: PaidUpgrade[]
+    try { extra = await paidUpgrades(db, bookingId) } catch (e) {
+      console.error('cancelBooking: could not read upgrades', e)
+      return fail(500, 'Could not check this booking’s payments. Nothing was refunded. Try again.')
+    }
     try {
       const refund = await stripe.refunds.create({ payment_intent: booking.stripe_payment_id })
       refundId = refund.id
@@ -198,10 +210,16 @@ export async function cancelBooking(db: Db, input: CancelInput): Promise<ActionR
       const hint = booking.payment_method === 'promptpay' ? ' PromptPay payments may need to be refunded manually — use "Refund manually".' : ''
       return fail(502, `Stripe refund failed: ${refundErr.message}.${hint}`)
     }
+    for (const u of extra) {
+      try { upgradeRefunds.push(await refundUpgrade(db, u)) } catch (e: any) {
+        console.error('cancelBooking: upgrade refund failed', u.id, e)
+        upgradeProblems.push(`฿${u.amount_thb} (${u.stripe_payment_id})`)
+      }
+    }
   }
 
   const what =
-    effective === 'stripe' ? `refunded via Stripe (${refundId})`
+    effective === 'stripe' ? `refunded via Stripe (${[refundId, ...upgradeRefunds].join(', ')})${upgradeProblems.length ? ` — NOT REFUNDED, do it in Stripe: ${upgradeProblems.join(', ')}` : ''}`
       : effective === 'manual' ? `refunded manually${refundNote ? ` — ${refundNote}` : ''}`
         : 'no refund'
   const legacyNoPayment = !mode && effective === 'none'
@@ -222,6 +240,8 @@ export async function cancelBooking(db: Db, input: CancelInput): Promise<ActionR
     return fail(500, refundId ? 'Refund processed but failed to update the booking — check Supabase manually' : 'Failed to update booking')
   }
 
+  await closeOpenUpgrade(db, bookingId)
+
   let email: 'sent' | 'no_email' | 'failed' | 'skipped' = 'skipped'
   if (input.notify !== false) {
     const html = generateBookingUpdateEmail({
@@ -231,7 +251,7 @@ export async function cancelBooking(db: Db, input: CancelInput): Promise<ActionR
     })
     email = await mailGuest(booking, bookingUpdateSubject({ kind: 'cancel', nightName: booking.night_name }), html)
   }
-  return ok({ refundId, refundMode: effective, email })
+  return ok({ refundId, refundMode: effective, email, ...(upgradeProblems.length ? { warning: `The second payment was NOT refunded: ${upgradeProblems.join(', ')}. Refund it in Stripe.` } : {}) })
 }
 
 // ─── Move a whole event to another date ────────────────────────────────────
@@ -265,6 +285,7 @@ export async function moveEvent(db: Db, input: MoveEventInput): Promise<ActionRe
     .update({ event_date: newDate, notes: appendNote(ev.notes, `${stamp()}: Moved from ${oldDate} to ${newDate}`) })
     .eq('id', ev.id)
   if (evErr) return fail(500, 'Failed to move the event')
+  await db.from('booking_upgrades').update({ target_event_date: newDate }).eq('target_event_id', ev.id).eq('status', 'open') // seats held on this night follow it
 
   const message = cleanMessage(input.message)
   const notify = input.notify !== false

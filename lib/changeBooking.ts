@@ -11,6 +11,7 @@ import { sendEmail } from '@/lib/sendEmail'
 import { resendFromHeader, brandFor } from '@/lib/storefrontBrand'
 import { getAppUrl } from '@/lib/appUrl'
 import { generateOptionsEmail, optionsEmailSubject } from '@/emails/booking-options'
+import { describeUpgrade } from '@/lib/upgrades'
 import { checkVans } from '@/lib/bokun/live'
 import { formatBookingReference } from '@/lib/bookingReference'
 
@@ -67,6 +68,8 @@ export interface OwnerDate {
   /** not enough seats for this party (the owner can still move them) */
   full: boolean
   past: boolean
+  /** price per guest, to work out the difference */
+  price: number | null
 }
 
 // Owner's calendar (9 Dec 2026): unlike the guest's own choices (moveDates),
@@ -91,13 +94,13 @@ export async function ownerMoveDates(db: SupabaseClient, excludeEventId: string,
     return {
       date: r.event_date, eventId: r.id, nightName: i?.nightName ?? r.night_name ?? r.night_slug, kind: 'night',
       on: !!r.is_open || r.operation_verdict === 'Operation Confirmed', capacity: r.capacity ?? null, seatsLeft,
-      full: seatsLeft != null && seatsLeft < quantity, past: r.event_date < today,
+      full: seatsLeft != null && seatsLeft < quantity, past: r.event_date < today, price: i?.priceThb ?? null,
     }
   })
   const taken = new Set(((rows ?? []) as any[]).map((r) => r.event_date))
   for (let d = addDaysISO(today, 1); d <= until; d = addDaysISO(d, 1)) {
     const dow = new Date(d + 'T00:00:00Z').getUTCDay()
-    if ((dow === 5 || dow === 6) && !taken.has(d)) out.push({ date: d, eventId: null, nightName: otaNightName(otaNightSlug(d, [])), kind: 'weekend', on: false, capacity: null, seatsLeft: null, full: false, past: false })
+    if ((dow === 5 || dow === 6) && !taken.has(d)) out.push({ date: d, eventId: null, nightName: otaNightName(otaNightSlug(d, [])), kind: 'weekend', on: false, capacity: null, seatsLeft: null, full: false, past: false, price: null })
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.nightName.localeCompare(b.nightName))
 }
@@ -115,7 +118,7 @@ export async function loadChange(db: SupabaseClient, table: BookingTable, id: st
   return {
     table, id,
     booking: {
-      guestName: b.guest_name || 'Guest', email: b.guest_email ?? null, quantity, paid: Number(b.total_paid ?? 0),
+      guestName: b.guest_name || 'Guest', email: b.guest_email ?? null, quantity, paid: Number(b.total_paid ?? 0), creditUsed: Number(b.credit_used ?? 0),
       source: ota ? b.source : 'website', sourceLabel: ota ? (SOURCE[b.source] ?? b.source) : 'Website',
       code: ota ? b.booking_ref ?? null : formatBookingReference('bangkok-club-crawl', b.id),
       eventDate: b.event_date, nightName: night?.night_name ?? b.night_name ?? b.night_slug, eventId: night?.id ?? null,
@@ -127,6 +130,7 @@ export async function loadChange(db: SupabaseClient, table: BookingTable, id: st
     refundLocked: refundLocked(b.event_date, now),
     canCredit: !ota && active && Number(b.total_paid ?? 0) > 0,
     openOption: open ? await describeOption(db, open as any, now) : null,
+    upgrade: ota ? null : await describeUpgrade(db, id, now),
     lastOption: ota ? null : await lastSettled(db, id),
     today: bangkokNow(now).date,
     dates,
@@ -151,7 +155,7 @@ export async function refund(db: SupabaseClient, table: BookingTable, id: string
     const r = await cancelBooking(db as any, { bookingId: id, refundMode: b.stripe_payment_id ? 'stripe' : 'manual', refundNote: b.stripe_payment_id ? null : 'to send by hand', message: opts.message ?? null })
     if (r.status !== 200) return bad(r.status, r.body.error)
     await logActivity(db, b.guest_id, 'refunded', id, { amount: b.total_paid, by: opts.by, override: !!opts.override || undefined })
-    return { status: 200, ok: true, refundMode: r.body.refundMode, email: r.body.email }
+    return { status: 200, ok: true, refundMode: r.body.refundMode, email: r.body.email, warning: r.body.warning }
   }
   if (GONE.includes(b.booking_status ?? '')) return bad(409, 'This booking is already refunded or waiting for its refund.')
   const { error } = await db.from('ota_bookings').update({ booking_status: 'didnt_happen_refund_owed', notes: note(b.notes, `Refund owed on ${SOURCE[b.source] ?? b.source} (by ${opts.by})`) }).eq('id', id)

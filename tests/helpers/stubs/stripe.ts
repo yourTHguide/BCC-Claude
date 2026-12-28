@@ -18,6 +18,8 @@ export const stripe = {
   coupons: { create: async (p: any) => { const s = (globalThis as any).__stripe; (s.coupons ??= []).push(p); return { id: `co_test_${s.coupons.length}` } } },
   checkout: {
     sessions: {
+      expire: async (id: string) => { const s = (globalThis as any).__stripe; (s.expired ??= []).push(id); return { id } },
+      retrieve: async (id: string) => { const s = (globalThis as any).__stripe; return { id, status: s.sessionStatus ?? 'open', url: `https://checkout.stripe.test/${id}` } },
       create: async (params: any) => {
         const s = (globalThis as any).__stripe
         s.sessions.push(params)
