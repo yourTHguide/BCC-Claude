@@ -103,9 +103,9 @@ function ChangePanel({ b, onDone, onClose }: { b: Booking; onDone: (msg: string)
       ? (kind === 'move' ? `Done — you’re now booked for ${pretty(j.date)}. Your new ticket is on its way by email.` : 'Done — your booking is now credit. You can use it any time with “Book with my credit”.')
       : 'Request sent — our team will confirm by email shortly. Your booking stays as it is until then.')
   }
-  const choice = (k: 'move' | 'credit', title: string, sub: string) => (
+  const choice = (k: 'move' | 'credit', title: string) => (
     <button type="button" onClick={() => setKind(k)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '12px', borderRadius: '10px', marginBottom: '8px', cursor: 'pointer', color: '#fff', fontFamily: 'inherit', background: kind === k ? 'rgba(234,0,58,0.16)' : 'transparent', border: `1px solid ${kind === k ? '#EA003A' : 'rgba(255,255,255,0.18)'}` }}>
-      <b style={{ fontSize: '14px' }}>{title}</b><div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.6)', marginTop: '2px' }}>{sub}</div>
+      <b style={{ fontSize: '14px' }}>{title}</b>
     </button>
   )
   return (
@@ -113,11 +113,8 @@ function ChangePanel({ b, onDone, onClose }: { b: Booking; onDone: (msg: string)
       {!opts && !error && <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.5)' }}>Loading…</p>}
       {opts && (
         <>
-          <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.65)', margin: '0 0 10px' }}>
-            {instant ? 'More than 7 days to go, so you can change it yourself right away.' : 'Less than 7 days to go, so this will be a request — our team confirms it by email.'} Tickets aren’t refundable, but you can move them or keep the value as credit.
-          </p>
-          {choice('move', 'Move to another night', 'Pick a night that’s on sale with room for your group.')}
-          {choice('credit', `Keep it as credit — ฿${Math.round(opts.creditValue).toLocaleString()}`, 'For any future night within 12 months.')}
+          {choice('move', 'Move to another night')}
+          {choice('credit', `Keep it as credit — ฿${Math.round(opts.creditValue).toLocaleString()}`)}
           {kind === 'move' && (opts.dates.length ? (
             <>
               <MoveCalendar dates={opts.dates} value={date} onPick={setDate} />

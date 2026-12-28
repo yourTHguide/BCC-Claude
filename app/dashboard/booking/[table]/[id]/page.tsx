@@ -147,15 +147,15 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
 
   return (
     <div className="mx-auto max-w-2xl px-4 pb-16 pt-6 font-inter text-white sm:px-6">
-      <Link href={b.eventId ? `/dashboard?night=${b.eventId}&date=${b.eventDate}&tab=bookings&booking=${d.id}` : '/dashboard?tab=bookings'} className="text-xs text-white/50 hover:underline">← Back</Link>
+      <Link href={b.eventId ? `/dashboard?night=${b.eventId}&date=${b.eventDate}&tab=bookings&booking=${d.id}` : '/dashboard?tab=bookings'} className="text-sm hover:underline">← Back</Link>
       <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-accent-primary">Change booking</p>
       <h1 className="mt-1 text-2xl font-semibold tracking-tight">{b.guestName} · {b.quantity} guest{b.quantity === 1 ? '' : 's'}</h1>
-      <p className="mt-1 text-sm text-white/60">{pretty(b.eventDate)} · {b.nightName} · {b.sourceLabel} · {baht(b.paid)}{ota ? ` (held by ${b.sourceLabel})` : ''} · {STATUS[b.status] ?? b.status}</p>
-      <p className="mt-0.5 break-all text-xs text-white/45">{b.code ? `${b.code} · ` : ''}{b.email ?? (ota ? `No email (${b.sourceLabel} inbox)` : 'No email')}{b.bookedFor && b.bookedFor !== b.eventDate ? ` · first booked for ${pretty(b.bookedFor)}` : ''}</p>
+      <p className="mt-1 text-sm">{pretty(b.eventDate)} · {b.nightName} · {b.sourceLabel} · {baht(b.paid)}{ota ? ` (held by ${b.sourceLabel})` : ''} · {STATUS[b.status] ?? b.status}</p>
+      <p className="mt-0.5 break-all text-xs">{b.code ? `${b.code} · ` : ''}{b.email ?? (ota ? `No email (${b.sourceLabel} inbox)` : 'No email')}{b.bookedFor && b.bookedFor !== b.eventDate ? ` · first booked for ${pretty(b.bookedFor)}` : ''}</p>
 
       {/* Where it stands */}
-      <section className={`${card} mt-4`}>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/45">Where it stands</p>
+      {(up || o || d.lastOption || ota) && <section className={`${card} mt-4`}>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] ">Where it stands</p>
         {up && ['open', 'paid', 'moved', 'expired', 'declined', 'refunded'].includes(up.state) && (
           <div className={`mt-3 space-y-2 rounded-xl border p-4 text-sm ${up.state === 'open' || up.state === 'paid' ? 'border-amber-300/40 bg-amber-400/10' : up.state === 'moved' ? 'border-emerald-400/40 bg-emerald-500/10' : 'border-white/15 bg-white/[0.04]'}`}>
             <p className="font-semibold">{({ open: `Waiting for ${baht(up.amount)}`, paid: `${baht(up.amount)} paid, moving them now`, moved: `Paid ${baht(up.amount)} and moved`, expired: `Not paid by ${up.deadlineLabel}`, declined: 'They chose to keep their night', refunded: `${baht(up.amount)} refunded` } as any)[up.state]}</p>
@@ -189,7 +189,7 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
         ) : !up && (
           <p className="mt-2 text-sm text-white/55">{ota ? `Nothing sent from here. OTA guests are messaged in the ${b.sourceLabel} inbox.` : 'Nothing sent to the guest yet.'}</p>
         )}
-      </section>
+      </section>}
 
       {error && <p className="mt-4 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</p>}
       {done && <p className="mt-4 break-words rounded-xl border border-emerald-400/40 bg-emerald-500/10 p-3 text-sm text-emerald-200">{done}</p>}
@@ -213,10 +213,10 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
       ) : (
         <>
           <div role="tablist" className="mt-6 grid grid-cols-2 gap-1 rounded-xl bg-white/[0.05] p-1">
-            {([['choose', 'Let the guest choose', 'Send one link'], ['do', 'Do it for the guest', 'They already agreed']] as const).map(([k, t, h]) => (
+            {([['choose', 'Let the guest choose'], ['do', 'Do it for the guest']] as const).map(([k, t]) => (
               <button key={k} role="tab" aria-selected={path === k} onClick={() => { setPath(k); setError(''); setDone('') }}
                 className={`rounded-lg px-3 py-2 text-left ${path === k ? 'bg-accent-primary text-white' : 'text-white/70'}`}>
-                <span className="block text-sm font-semibold">{t}</span><span className="block text-xs opacity-75">{h}</span>
+                <span className="block text-sm font-semibold">{t}</span>
               </button>
             ))}
           </div>
@@ -238,24 +238,21 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
               </div>
               {allowed.includes('move') && (
                 <div>
-                  <p className="text-sm font-semibold">2. Suggest a night {ota ? '' : <span className="font-normal text-white/50">(optional — or let them pick any night on sale)</span>}</p>
+                  <p className="text-sm font-semibold">2. Suggest a night (optional)</p>
                   <NightCalendar dates={futureDates} today={d.today} current={b.eventDate} picked={suggest} onPick={(k) => setSuggest(k === suggest ? '' : k)} />
-                  {suggested && <p className="mt-2 text-sm text-white/80">Suggesting <b>{pretty(suggested.date)} · {suggested.nightName}</b>
-                    <span className="text-white/50"> — {suggested.kind === 'weekend' ? 'no night yet; it waits for you if they pick it' : suggested.full ? 'full: it waits for you if they pick it' : suggested.on ? 'on sale: they’re moved straight away if they pick it' : 'off sale: it waits for you if they pick it'}</span>
-                    <button onClick={() => setSuggest('')} className="ml-2 text-xs text-white/50 underline">clear</button>
-                    {!ota && suggested.pay > 0 && <span className="mt-2 block rounded-lg border border-amber-300/40 bg-amber-400/10 p-3 text-amber-100">Costs <b>{baht(suggested.pay)}</b> more. The guest sees this and pays it before they’re moved.</span>}
-                    {!ota && suggested.credit > 0 && <span className="mt-2 block rounded-lg border border-emerald-400/40 bg-emerald-500/10 p-3 text-emerald-100">Costs <b>{baht(suggested.credit)}</b> less. The guest keeps the rest as credit.</span>}</p>}
+                  {suggested && <p className="mt-2 text-sm">Suggesting <b>{pretty(suggested.date)} · {suggested.nightName}</b>
+                    {(suggested.kind === 'weekend' || suggested.full || !suggested.on) && <span className="text-amber-200"> · {suggested.full ? 'full' : 'not on sale'}, you approve</span>}
+                    <button onClick={() => setSuggest('')} className="ml-2 text-xs underline">clear</button>
+                    {!ota && suggested.pay > 0 && <span className="mt-2 block rounded-lg border border-amber-300/40 bg-amber-400/10 p-3 text-amber-100">Guest pays <b>{baht(suggested.pay)}</b> more</span>}
+                    {!ota && suggested.credit > 0 && <span className="mt-2 block rounded-lg border border-emerald-400/40 bg-emerald-500/10 p-3 text-emerald-100">Guest gets <b>{baht(suggested.credit)}</b> back as credit</span>}</p>}
                 </div>
               )}
               <div>
-                <p className="text-sm font-semibold">{allowed.includes('move') ? '3' : '2'}. Message <span className="font-normal text-white/50">(optional)</span></p>
+                <p className="text-sm font-semibold">{allowed.includes('move') ? '3' : '2'}. Message (optional)</p>
                 <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={2} maxLength={1000} placeholder="e.g. Sorry, we need to move this night because…"
                   className="mt-2 w-full rounded-lg border border-white/15 bg-transparent px-3 py-2 text-sm" />
               </div>
-              <div className="rounded-lg bg-white/[0.04] p-3 text-xs text-white/55">
-                {ota ? `Writes a message for the ${b.sourceLabel} inbox. Nothing changes until the guest answers.`
-                  : 'Credit is done at once. A night on sale with seats moves them at once: a dearer night after they pay the difference, a cheaper one with the rest kept as credit. A refund, or a night that is off or full, waits for you. No answer in 48 h → credit.'}
-              </div>
+              {!ota && <p className="text-sm">No answer in 48 hours: becomes credit.</p>}
               <button disabled={busy || !!o || !allowed.filter((a) => !(ota && a === 'credit')).length || (!ota && !b.email)} onClick={sendChoice} className={`${btn} w-full bg-accent-primary py-3`}>
                 {ota ? 'Write the message' : b.email ? 'Send link to guest' : 'No email on file — use “Do it for the guest”'}
               </button>
@@ -277,15 +274,15 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
                   <NightCalendar dates={d.dates} today={d.today} current={b.eventDate} picked={pick}
                     onPick={(k) => { setPick(k); setForce(!!dateFor(k)?.full) }} />
                   {picked && (
-                    <p className="mt-2 text-sm text-white/80">
+                    <p className="mt-2 text-sm ">
                       Moving to <b>{pretty(picked.date)} · {picked.nightName}</b>
-                      {picked.kind === 'weekend' ? <span className="text-white/50"> — no night yet; it’s created OFF</span>
-                        : <span className="text-white/50"> — {picked.on ? 'ON' : 'OFF'}{picked.seatsLeft != null ? `, ${Math.max(picked.seatsLeft, 0)} seat${picked.seatsLeft === 1 ? '' : 's'} left` : ''}</span>}
-                      {picked.full && <span className="block text-amber-200">Full for {b.quantity} — “Allow even if full” is ticked for you.</span>}
-                      {picked.past && <span className="block text-white/50">A past night — records where the guest actually came.</span>}
+                      {picked.kind === 'weekend' ? <span> · new night, OFF</span>
+                        : <span> · {picked.on ? 'ON' : 'OFF'}{picked.seatsLeft != null && !picked.full ? `, ${Math.max(picked.seatsLeft, 0)} seat${picked.seatsLeft === 1 ? '' : 's'} left` : ''}</span>}
+                      {picked.full && <span className="block text-amber-200">This night is full</span>}
+                      {picked.past && <span className="block">Past night</span>}
                     </p>
                   )}
-                  <label className="mt-2 flex items-center gap-2 text-xs text-white/50"><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Allow even if the night is full</label>
+                  <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Allow even if the night is full</label>
                   {ota && <p className="mt-1 text-xs text-white/50">Change the date on {b.sourceLabel} too.</p>}
                   {diff > 0 && (
                     <div className="mt-4 space-y-3">
@@ -295,10 +292,10 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
                         <p className="flex items-baseline justify-between border-t border-white/15 pt-2 font-semibold"><span>Difference</span><span className="text-xl">{baht(diff)}</span></p>
                       </div>
                       <div role="radiogroup" aria-label="Charge the difference?" className="space-y-2">
-                        {([[true, 'Charge the difference', `They pay ${baht(diff)}, then they’re moved automatically`], [false, 'Move for free', 'No charge, moved straight away']] as const).map(([v, t, h]) => (
+                        {([[true, `Charge ${baht(diff)}, then move`], [false, 'Move for free']] as const).map(([v, t]) => (
                           <button key={t} type="button" role="radio" aria-checked={charge === v} onClick={() => setCharge(v)}
                             className={`block w-full rounded-xl border-2 px-4 py-3 text-left ${charge === v ? 'border-accent-primary bg-accent-primary/15' : 'border-white/15'}`}>
-                            <span className="block text-sm font-semibold">{t}</span><span className="block text-xs text-white/70">{h}</span>
+                            <span className="block text-sm font-semibold">{t}</span>
                           </button>
                         ))}
                       </div>
@@ -311,7 +308,7 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
                             ))}
                           </div>
                           {when === 'other' && <input type="datetime-local" aria-label="Hold the seat until (Bangkok time)" value={other} onChange={(e) => setOther(e.target.value)} className="mt-2 rounded-lg border border-white/15 bg-transparent px-3 py-2 text-sm [color-scheme:dark]" />}
-                          {deadlineISO(when, other) && <p className="mt-1 text-xs text-white/55">{bkk(deadlineISO(when, other)!)} (Bangkok time)</p>}
+                          {deadlineISO(when, other) && <p className="mt-2 text-sm">{bkk(deadlineISO(when, other)!)}</p>}
                         </div>
                       )}
                     </div>
@@ -328,7 +325,7 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
                   )}
                 </div>
               )}
-              {doAction === 'credit' && <p className="text-sm text-white/65">Booking cancelled; {baht(b.paid)} kept as credit for 12 months, usable on any night. The guest is emailed and can still ask for a refund.</p>}
+              {doAction === 'credit' && <p className="text-sm">Cancels the booking. Credit lasts 12 months.</p>}
 
               {doAction !== 'credit' && (
                 <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={2} maxLength={1000} placeholder="Note for the guest’s email (optional)"
@@ -338,7 +335,6 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
                 onClick={doAction === 'move' && diff > 0 && charge ? sendCharge : doIt} className={`${btn} w-full py-3 ${doAction === 'refund' ? 'bg-rose-600' : doAction === 'move' && picked ? 'bg-accent-primary' : 'bg-white/15'}`}>
                 {doAction === 'move' ? (!picked ? 'Pick a night' : diff > 0 ? (charge ? `Send request for ${baht(diff)}` : `Move to ${pretty(picked.date)} for free`) : `Move to ${pretty(picked.date)}`) : doAction === 'refund' ? (ota ? 'Mark refund owed' : `Cancel & refund ${baht(b.paid)}`) : `Save ${baht(b.paid)} as credit`}
               </button>
-              {o && <p className="text-xs text-white/50">Doing it here also closes the open link.</p>}
             </section>
           )}
         </>

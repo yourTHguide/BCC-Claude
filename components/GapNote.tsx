@@ -10,17 +10,12 @@ export const gapColor = (n: { pay?: number }) => (n.pay ? PAY.fg : BACK.fg)
 export function GapNote({ night, quantity, now }: { night: { pay?: number; credit?: number }; quantity: number; now: boolean }) {
   if (!night.pay && !night.credit) return null
   const c = night.pay ? PAY : BACK
-  const group = quantity > 1 ? ` for your ${quantity} tickets` : ''
+  const group = quantity > 1 ? ` for ${quantity} tickets` : ''
   return (
-    <div role="status" style={{ background: c.bg, border: `1px solid ${c.line}`, borderRadius: '12px', padding: '12px 14px', marginTop: '10px' }}>
-      <b style={{ display: 'block', fontSize: '15px', color: '#fff' }}>{night.pay ? `This night costs ${baht(night.pay)} more${group}` : `This night costs ${baht(night.credit!)} less${group}`}</b>
-      <span style={{ display: 'block', fontSize: '13px', color: 'rgba(255,255,255,0.78)', marginTop: '3px', lineHeight: 1.45 }}>
-        {night.pay
-          ? now ? 'Pay the difference to join. Your booking only moves once you’ve paid.' : 'We’ll check it for you, then email you a link to pay the difference.'
-          : `We’ll keep ${baht(night.credit!)} as credit for your next night, valid for 12 months.`}
-      </span>
+    <div role="status" style={{ background: c.bg, border: `1px solid ${c.line}`, borderRadius: '12px', padding: '12px 14px', marginTop: '10px', fontSize: '15px', fontWeight: 600, color: '#fff' }}>
+      {night.pay ? `${baht(night.pay)} more${group}${now ? '' : ', paid once we confirm'}` : `${baht(night.credit!)} back as credit${group}`}
     </div>
   )
 }
 export const moveLabel = (n: { pay?: number; credit?: number } | undefined, now: boolean, plain: string) =>
-  !n ? plain : n.pay ? (now ? `Pay ${baht(n.pay)} and move` : 'Ask for this night') : n.credit ? (now ? `Move and keep ${baht(n.credit)} credit` : 'Ask for this night') : plain
+  !n ? plain : !now ? 'Ask for this night' : n.pay ? `Pay ${baht(n.pay)} and move` : n.credit ? `Move and keep ${baht(n.credit)} credit` : plain
