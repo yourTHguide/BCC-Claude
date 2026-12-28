@@ -22,6 +22,7 @@ export default function UpgradePage({ params }: { params: { token: string } }) {
   const [busy, setBusy] = useState(false)
   const [paid, setPaid] = useState(false) // back from the payment page
   const [tries, setTries] = useState(0)
+  const [sure, setSure] = useState(false) // on-page confirm: in-app browsers can block confirm()
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/upgrade/${params.token}`, { cache: 'no-store' }).catch(() => null)
@@ -39,7 +40,6 @@ export default function UpgradePage({ params }: { params: { token: string } }) {
   }, [waiting, tries, load])
 
   async function act(action: 'pay' | 'decline') {
-    if (action === 'decline' && !confirm(`Keep your booking on ${pretty(d.from.date)}?`)) return
     setBusy(true); setError('')
     const r = await fetch(`/api/upgrade/${params.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) }).catch(() => null)
     const j = r ? await r.json().catch(() => ({})) : { error: 'Connection problem. Please try again.' }
@@ -100,7 +100,16 @@ export default function UpgradePage({ params }: { params: { token: string } }) {
             <p style={{ fontSize: '14px', margin: '0 0 12px' }}>Your spot is held until <b>{d.deadlineLabel}</b> (Bangkok time).</p>
             {error && <p role="alert" style={{ color: '#FCA5A5', fontSize: '14px' }}>{error}</p>}
             <button onClick={() => act('pay')} disabled={busy} style={{ ...mainBtn, opacity: busy ? 0.6 : 1 }}>{busy ? 'One moment…' : `Pay ${baht(d.amount)} and move`}</button>
-            <button onClick={() => act('decline')} disabled={busy} style={secondBtn}>No thanks, keep {pretty(d.from.date)}</button>
+            {!sure ? (
+              <button onClick={() => setSure(true)} disabled={busy} style={secondBtn}>No thanks, keep {pretty(d.from.date)}</button>
+            ) : (
+              <div style={{ ...card, marginTop: '14px' }} role="group" aria-label="Confirm">
+                <b style={{ fontSize: '16px' }}>Keep {pretty(d.from.date)}?</b>
+                <p style={muted}>We’ll release the spot held for you on {pretty(d.to.date)}.</p>
+                <button onClick={() => act('decline')} disabled={busy} style={secondBtn}>Yes, keep {pretty(d.from.date)}</button>
+                <button onClick={() => setSure(false)} disabled={busy} style={{ ...secondBtn, border: 'none' }}>Go back</button>
+              </div>
+            )}
           </>
         )}
 
