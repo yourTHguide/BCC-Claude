@@ -76,6 +76,6 @@ export async function POST(req: NextRequest, { params }: { params: { table: stri
   // Settled here: an open choice link for this booking no longer applies.
   if (status === 200 && table === 'bookings' && ['refund', 'move', 'credit', 'charge'].includes(body.action)) await cancelOption(db, params.id).catch(() => null)
   // And a choice link replaces an open pay-the-difference request.
-  if (status === 200 && table === 'bookings' && ['offer', 'propose'].includes(body.action)) await closeOpenUpgrade(db, params.id)
+  if (status === 200 && table === 'bookings' && ['offer', 'propose', 'withdraw'].includes(body.action)) await closeOpenUpgrade(db, params.id)
   return NextResponse.json(rest, { status })
 }

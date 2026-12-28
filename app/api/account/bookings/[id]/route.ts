@@ -4,6 +4,7 @@ import { SESSION_COOKIE, sessionGuest } from '@/lib/guestAuth'
 import { guestMoveOptions, requestChange } from '@/lib/selfService'
 
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
 
 // The signed-in guest changes one of their bookings (lib/selfService.ts).
 // GET  → whether it's instant (7+ days) or a request, credit value, nights to move to

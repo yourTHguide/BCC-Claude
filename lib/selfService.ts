@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { bangkokToday, formatEventDateLong } from '@/lib/dates'
-import { rescheduleBooking, cancelBooking } from '@/lib/bookingActions'
+import { cancelBooking } from '@/lib/bookingActions'
 import { moveDates } from '@/lib/bookingOptions'
+import { gapTo, moveKeepingCredit, withGaps } from '@/lib/nightChange'
+import { requestPayment, startGuestPayment } from '@/lib/upgrades'
 import { creditExpiry, ensureGuest, logActivity } from '@/lib/guests'
 import { sendEmail } from '@/lib/sendEmail'
 import { brandFor, resendFromHeader } from '@/lib/storefrontBrand'
@@ -53,8 +55,9 @@ async function ownBooking(db: SupabaseClient, guest: Guest, bookingId: string) {
 }
 
 // Nights the guest can move to: on sale, with room for their group.
-export async function moveTargets(db: SupabaseClient, b: { event_id: string | null; quantity: number | null }) {
-  return (await moveDates(db, b.event_id ?? '', b.quantity ?? 1)).filter((d) => d.kind === 'night' && d.eventId)
+export async function moveTargets(db: SupabaseClient, b: { id: string; event_id: string | null; quantity: number | null }) {
+  const dates = (await moveDates(db, b.event_id ?? '', b.quantity ?? 1, b.id)).filter((d) => d.kind === 'night' && d.eventId)
+  return withGaps(db, b, b.event_id, dates)
 }
 
 export async function guestMoveOptions(db: SupabaseClient, guest: Guest, bookingId: string) {
@@ -70,7 +73,7 @@ export async function requestChange(db: SupabaseClient, guest: Guest, input: { b
   const kind = input.kind
   if (kind !== 'move' && kind !== 'credit') return { status: 400, body: { error: 'Choose what you’d like to do.' } }
   const note = String(input.note ?? '').trim().slice(0, 500) || null
-  let target: { eventId: string | null; date: string; nightName: string } | undefined
+  let target: { eventId: string | null; date: string; nightName: string; pay: number; credit: number } | undefined
   if (kind === 'move') {
     target = (await moveTargets(db, b)).find((d) => d.eventId === input.targetEventId)
     if (!target) return { status: 409, body: { error: 'That night isn’t available any more — please pick another.' } }
@@ -78,6 +81,11 @@ export async function requestChange(db: SupabaseClient, guest: Guest, input: { b
   if (kind === 'credit' && creditValue(b) <= 0) return { status: 409, body: { error: 'Nothing was paid for this booking, so there’s no credit to keep.' } }
 
   if (mode === 'instant') {
+    if (target?.pay) {
+      const p = await startGuestPayment(db, { bookingId: b.id, targetEventId: target.eventId!, amount: target.pay })
+      if (p.status !== 200) return { status: p.status, body: { error: p.overCapacity ? 'That night just filled up — please pick another.' : p.error } }
+      return { status: 200, body: { ok: true, done: false, kind, date: target.date, url: p.url, processing: p.processing } }
+    }
     const done = await applyChange(db, b, kind, target?.eventId ?? null, guest.id, 'guest')
     if (done.status !== 200) return done
     return { status: 200, body: { ok: true, done: true, kind, date: target?.date ?? null } }
@@ -87,7 +95,7 @@ export async function requestChange(db: SupabaseClient, guest: Guest, input: { b
   if (error?.code === '23505') return { status: 409, body: { error: 'You already have a request waiting for this booking.' } }
   if (error) return { status: 500, body: { error: 'Couldn’t send your request — please try again.' } }
   await logActivity(db, guest.id, 'change_requested', b.id, { kind, to: target?.date ?? null })
-  const what = kind === 'move' ? `move to ${formatEventDateLong(target!.date)} (${target!.nightName})` : 'turn it into credit'
+  const what = kind === 'move' ? `move to ${formatEventDateLong(target!.date)} (${target!.nightName}${target!.pay ? `, ฿${target!.pay.toLocaleString('en-US')} more` : target!.credit ? `, ฿${target!.credit.toLocaleString('en-US')} back as credit` : ''})` : 'turn it into credit'
   await mailGuest(b, `We got your request — ${b.night_name}`,
     `<p>Hi ${escapeHtml(firstName(b.guest_name))},</p><p>Thanks — we’ve got your request to <strong>${escapeHtml(what)}</strong> for your booking on ${escapeHtml(formatEventDateLong(b.event_date))}.</p><p>As it’s less than ${SELF_SERVICE_DAYS} days before the night, our team will confirm it by email shortly. Your current booking stays in place until then.</p>`)
   await sendEmail({
@@ -101,8 +109,13 @@ export async function requestChange(db: SupabaseClient, guest: Guest, input: { b
 // Move or credit, done now (guest 7+ days out, or owner approval).
 async function applyChange(db: SupabaseClient, b: any, kind: ChangeKind, targetEventId: string | null, guestId: string | null, by: 'guest' | 'owner') {
   if (kind === 'move') {
-    const r = await rescheduleBooking(db as any, {
-      bookingId: b.id, newEventId: targetEventId!,
+    const gap = await gapTo(db, b, b.event_id, targetEventId!)
+    if (gap.pay) {
+      const p = await requestPayment(db, { bookingId: b.id, targetEventId: targetEventId!, amount: gap.pay, by })
+      return p.status === 200 ? { status: 200, body: { ok: true, awaitingPayment: gap.pay } } : { status: p.status, body: { error: p.error } }
+    }
+    const r = await moveKeepingCredit(db, b, {
+      targetEventId: targetEventId!, credit: gap.credit, guestId,
       message: by === 'guest' ? 'You moved your booking in My account.' : 'We’ve moved your booking as you asked.',
     })
     if (r.status !== 200) return { status: r.status, body: { error: r.body.error } }

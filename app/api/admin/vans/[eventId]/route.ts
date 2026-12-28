@@ -136,7 +136,7 @@ export async function POST(req: NextRequest, { params }: { params: { eventId: st
     const resolution = String(body.resolution)
     if (!['refunded', 'moved', 'credited'].includes(resolution)) return NextResponse.json({ error: 'Unknown resolution.' }, { status: 400 })
     const r = await resolveOption(db, String(body.optionId ?? ''), { resolution: resolution as any, targetEventId: body.targetEventId ? String(body.targetEventId) : null, by: auth.admin.email ?? auth.admin.userId })
-    return NextResponse.json(r.status === 200 ? { ok: true } : { error: r.error }, { status: r.status })
+    return NextResponse.json(r.status === 200 ? { ok: true, awaitingPayment: (r as any).awaitingPayment, warning: (r as any).warning } : { error: r.error }, { status: r.status })
   } else {
     return NextResponse.json({ error: 'Unknown action.' }, { status: 400 })
   }

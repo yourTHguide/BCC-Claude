@@ -3,7 +3,7 @@ import { requireRole } from '@/lib/admin-auth'
 import { getServiceSupabase } from '@/lib/supabase'
 import { stripe } from '@/lib/stripe'
 import { logActivity } from '@/lib/guests'
-import { paidUpgrades, refundUpgrade, type PaidUpgrade } from '@/lib/upgradeSeats'
+import { cheaperNightCredit, paidUpgrades, refundUpgrade, type PaidUpgrade } from '@/lib/upgradeSeats'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,7 +26,9 @@ export async function POST(req: NextRequest) {
   // Credit from a booking with a second payment (moved to a dearer night) goes
   // back to both: the first payment up to its amount, then the extra ones.
   let extra: PaidUpgrade[]
-  try { extra = await paidUpgrades(db, c.source_booking_id) } catch { return NextResponse.json({ error: 'Could not check the payments. Try again.' }, { status: 500 }) }
+  let kept = 0
+  try { extra = await paidUpgrades(db, c.source_booking_id); kept = extra.length ? await cheaperNightCredit(db, c.source_booking_id) : 0 } catch { return NextResponse.json({ error: 'Could not check the payments. Try again.' }, { status: 500 }) }
+  if (kept > 0) return NextResponse.json({ error: `This guest changed price more than once, so refund ฿${left} by hand in Stripe.` }, { status: 409 })
   const firstPaid = Number((src as any).total_paid ?? 0) - extra.reduce((s, u) => s + u.amount_thb, 0)
   const fromFirst = extra.length ? Math.min(left, firstPaid) : left
   // Claim first so two clicks can't refund twice.

@@ -13,6 +13,7 @@ export interface UpgradeEmailInput {
   deadline: string
   link: string
   message?: string | null
+  chooseUrl?: string | null // they picked it from a choice link: back to the options
 }
 const baht = (n: number) => `฿${Math.round(n).toLocaleString('en-US')}`
 
@@ -38,12 +39,12 @@ export function generateUpgradeEmail(i: UpgradeEmailInput): string {
       ${i.message ? `<p style="padding:12px 14px;border-radius:10px;background:rgba(255,255,255,0.06)">${escapeHtml(i.message)}</p>` : ''}
       <table width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;padding:10px 16px;border-radius:12px;background:rgba(255,255,255,0.06)">
         ${row(`${escapeHtml(i.toNight)}, ${i.quantity} guest${i.quantity === 1 ? '' : 's'}`, baht(i.price))}
-        ${row('Already paid', `−${baht(i.price - i.amount)}`)}
+        ${row('Covered by your booking', `−${baht(i.price - i.amount)}`)}
         ${row('To pay', baht(i.amount), 'font-size:18px;font-weight:700;border-top:1px solid rgba(255,255,255,0.16)')}
       </table>
       <p>We’re holding your spot until <strong>${escapeHtml(deadlineLabel(i.deadline))}</strong> (Bangkok time).</p>
       <a href="${i.link}" style="display:inline-block;margin:6px 0;padding:14px 22px;border-radius:10px;font-weight:600;font-size:15px;text-decoration:none;${BCC_BUTTON_BG};color:#fff">Pay ${baht(i.amount)} and move</a>
-      <p style="font-size:14px;margin-top:16px">Prefer to keep ${escapeHtml(formatEventDateLong(i.fromDate))}? You don’t need to do anything. Your booking stays as it is.</p>
+      <p style="font-size:14px;margin-top:16px">${i.chooseUrl ? `Changed your mind? <a href="${i.chooseUrl}" style="color:#fff">Choose something else</a>.` : `Prefer to keep ${escapeHtml(formatEventDateLong(i.fromDate))}? You don’t need to do anything. Your booking stays as it is.`}</p>
       <p style="font-size:13px;color:rgba(255,255,255,0.6);margin-top:22px">Questions? Reply here or message us on WhatsApp.</p>
     </div>
   </div></body></html>`

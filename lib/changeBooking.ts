@@ -11,6 +11,7 @@ import { sendEmail } from '@/lib/sendEmail'
 import { resendFromHeader, brandFor } from '@/lib/storefrontBrand'
 import { getAppUrl } from '@/lib/appUrl'
 import { generateOptionsEmail, optionsEmailSubject } from '@/emails/booking-options'
+import { withGaps } from '@/lib/nightChange'
 import { describeUpgrade } from '@/lib/upgrades'
 import { checkVans } from '@/lib/bokun/live'
 import { formatBookingReference } from '@/lib/bookingReference'
@@ -113,7 +114,7 @@ export async function loadChange(db: SupabaseClient, table: BookingTable, id: st
   const ota = table === 'ota_bookings'
   const active = ota ? !GONE.includes(b.booking_status ?? '') : b.status === 'confirmed'
   const quantity = b.quantity ?? 1
-  const dates = active ? await ownerMoveDates(db, night?.id ?? '', quantity, now) : []
+  const dates = active ? await withGaps(db, b, night?.id ?? null, await ownerMoveDates(db, night?.id ?? '', quantity, now)) : []
   const { data: open } = ota ? { data: null } : await db.from('booking_options').select('id, reason, status, proposed_event_id, sent_at, allowed, choice, preferred_date, preference_note, chosen_at, token, event_id').eq('booking_id', id).in('status', ['sent', 'chosen']).maybeSingle()
   return {
     table, id,

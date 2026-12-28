@@ -24,6 +24,15 @@ export async function paidUpgrades(db: Db, bookingId: string): Promise<PaidUpgra
   return ((data ?? []) as any[]).filter((u) => u.stripe_payment_id && !u.refunded_at)
 }
 
+/** Credit given back when a guest moved to a cheaper night (guest_credits.reason). */
+export const CHEAPER_NIGHT = 'cheaper_night'
+/** How much of a booking's card money was turned into such credit. Throws if it can't be read. */
+export async function cheaperNightCredit(db: Db, bookingId: string): Promise<number> {
+  const { data, error } = await db.from('guest_credits').select('amount').eq('source_booking_id', bookingId).eq('reason', CHEAPER_NIGHT)
+  if (error) throw error
+  return ((data ?? []) as any[]).reduce((s, c) => s + Number(c.amount), 0)
+}
+
 /** Refund one extra payment (all of it, or part). */
 export async function refundUpgrade(db: Db, u: PaidUpgrade, amount?: number): Promise<string> {
   const r = await stripe.refunds.create(

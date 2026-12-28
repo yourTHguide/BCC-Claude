@@ -83,9 +83,6 @@ export default function NightCalendar({ dates, today, current, picked, onPick }:
           )
         })}
       </div>
-      <p className="mt-2 text-[11px] text-white/45">
-        <span className="text-emerald-300">■</span> on, room · <span className="text-amber-300">■</span> full (you can still move) · <span className="text-white/60">□</span> night OFF · <span className="text-white/50">+ new</span> Fri/Sat, created OFF when used · faded = past
-      </p>
     </div>
   )
 }

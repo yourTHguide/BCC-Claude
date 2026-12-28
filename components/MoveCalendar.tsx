@@ -1,9 +1,9 @@
 'use client'
 
 import { useState } from 'react'
+import { gapColor, gapShort } from '@/components/GapNote'
 
-// Month calendar of dates the guest can move to: ● nights already running
-// (on sale / confirmed), plain = Fridays and Saturdays we can set up.
+// Month calendar of dates the guest can move to, with each night's price difference.
 export default function MoveCalendar({ dates, value, onPick }: { dates: any[]; value: string; onPick: (d: string) => void }) {
   const byDate = new Map(dates.map((x) => [x.date, x]))
   const first = dates[0]?.date ?? new Date().toISOString().slice(0, 10)
@@ -17,6 +17,7 @@ export default function MoveCalendar({ dates, value, onPick }: { dates: any[]; v
   const canPrev = `${ym.y}-${pad(ym.m + 1)}` > first.slice(0, 7)
   const canNext = `${ym.y}-${pad(ym.m + 1)}` < last.slice(0, 7)
   const cells: (number | null)[] = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)]
+  const gaps = dates.some((x) => x.pay || x.credit) // show each night's price difference
   return (
     <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: '12px', padding: '10px', marginTop: '8px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
@@ -34,17 +35,16 @@ export default function MoveCalendar({ dates, value, onPick }: { dates: any[]; v
           const x = byDate.get(date)
           const sel = date === value
           return (
-            <button key={i} type="button" disabled={!x} onClick={() => x && onPick(date)}
-              style={{ position: 'relative', height: '40px', borderRadius: '10px', border: 'none', fontSize: '14px', fontFamily: 'inherit', cursor: x ? 'pointer' : 'default',
+            <button key={i} type="button" disabled={!x} onClick={() => x && onPick(date)} aria-label={x ? `${d}${gapShort(x) ? `, ${x.pay ? 'costs more' : 'costs less'} ${gapShort(x)}` : ''}` : undefined}
+              style={{ position: 'relative', height: gaps ? '48px' : '40px', borderRadius: '10px', border: 'none', fontSize: '14px', fontFamily: 'inherit', cursor: x ? 'pointer' : 'default',
                 background: sel ? 'linear-gradient(135deg,#EA003A,#820065)' : x ? 'rgba(255,255,255,0.08)' : 'transparent',
                 color: x ? '#fff' : 'rgba(255,255,255,0.22)', fontWeight: x ? 600 : 400 }}>
               {d}
-              {x?.kind === 'night' && <span style={{ position: 'absolute', bottom: '4px', left: '50%', transform: 'translateX(-50%)', width: '5px', height: '5px', borderRadius: '50%', background: sel ? '#fff' : '#EA003A' }} />}
+              {gapShort(x ?? {}) && <span style={{ display: 'block', fontSize: '10px', lineHeight: 1.1, fontWeight: 700, letterSpacing: '-0.02em', color: sel ? '#fff' : gapColor(x) }}>{gapShort(x)}</span>}
             </button>
           )
         })}
       </div>
-      <p style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', margin: '8px 2px 0' }}><span style={{ color: '#EA003A' }}>●</span> night already running · other highlighted dates are weekends we can set up for you</p>
     </div>
   )
 }
