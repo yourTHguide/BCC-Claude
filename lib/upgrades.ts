@@ -48,7 +48,7 @@ async function tellOwner(subject: string, lines: string[], bookingId: string) {
   } catch (e) { console.error('upgrade: owner email failed', e) }
 }
 
-export async function createUpgrade(db: SupabaseClient, input: { bookingId: string; targetEventId: string | null; deadline: unknown; message?: string | null; force?: boolean; by: string }, now = new Date()): Promise<Result> {
+export async function createUpgrade(db: SupabaseClient, input: { bookingId: string; targetEventId: string | null; deadline: unknown; message?: string | null; force?: boolean; by: string; amount?: number; quiet?: boolean; chooseUrl?: string | null }, now = new Date()): Promise<Result> {
   const { data: bk } = await db.from('bookings').select('*').eq('id', input.bookingId).maybeSingle()
   const b = bk as any
   if (!b) return bad(404, 'Booking not found.')
@@ -62,7 +62,7 @@ export async function createUpgrade(db: SupabaseClient, input: { bookingId: stri
   if (started(target, now) || started(from, now)) return bad(409, 'One of these nights has already started. Use Move instead.')
   const qty = b.quantity ?? 1
   if (!Number.isInteger(target.price) || (target.price as number) <= 0) return bad(409, 'That night has no price set.')
-  const amount = Math.round((target.price as number) * qty - Number(b.total_paid ?? 0) - Number(b.credit_used ?? 0))
+  const amount = input.amount ?? Math.round((target.price as number) * qty - Number(b.total_paid ?? 0) - Number(b.credit_used ?? 0))
   if (amount < MIN_CHARGE) return bad(409, 'There’s no difference to charge. Move them for free instead.')
 
   const deadline = new Date(String(input.deadline ?? ''))
@@ -86,8 +86,8 @@ export async function createUpgrade(db: SupabaseClient, input: { bookingId: stri
   const u = row as any
 
   let email: 'sent' | 'no_email' | 'failed' = 'no_email'
-  if (b.guest_email) {
-    const mail = { guestName: b.guest_name, fromNight: from.night_name, fromDate: from.event_date, toNight: target.night_name, toDate: target.event_date, quantity: qty, price: (target.price as number) * qty, amount, deadline: u.deadline, link: upgradeLink(u.token), message: u.message }
+  if (b.guest_email && !input.quiet) {
+    const mail = { chooseUrl: input.chooseUrl ?? null,  guestName: b.guest_name, fromNight: from.night_name, fromDate: from.event_date, toNight: target.night_name, toDate: target.event_date, quantity: qty, price: (target.price as number) * qty, amount, deadline: u.deadline, link: upgradeLink(u.token), message: u.message }
     try {
       const { error: mailErr } = await sendEmail({ from: resendFromHeader('bcc'), to: b.guest_email, reply_to: brandFor('bcc').supportEmail, subject: upgradeEmailSubject(mail), html: generateUpgradeEmail(mail) })
       email = mailErr ? 'failed' : 'sent'
@@ -95,7 +95,34 @@ export async function createUpgrade(db: SupabaseClient, input: { bookingId: stri
     } catch (e) { console.error('upgrade email failed', e); email = 'failed' }
   }
   await logActivity(db, b.guest_id, 'upgrade_sent', b.id, { to: target.event_date, amount, by: input.by }).catch(() => null)
-  return { status: 200, ok: true, amount, email, link: upgradeLink(u.token) }
+  return { status: 200, ok: true, amount, email, link: upgradeLink(u.token), token: u.token }
+}
+
+// The guest picked a dearer night themselves (choice link or My account): hold
+// the seats and go straight to payment. Nothing changes unless they pay.
+export const GUEST_HOLD_MIN = 40
+export async function startGuestPayment(db: SupabaseClient, input: { bookingId: string; targetEventId: string; amount: number }, now = new Date()): Promise<Result> {
+  const r = await createUpgrade(db, { ...input, deadline: new Date(now.getTime() + GUEST_HOLD_MIN * 60_000).toISOString(), by: 'guest', quiet: true }, now)
+  if (r.status === 400) return bad(409, 'It’s too close to the night to change this online. Please message us on WhatsApp.')
+  return r.status === 200 ? payUpgrade(db, r.token, now) : r
+}
+/** The guest already has a payment waiting for this date: carry on with it. */
+export async function resumePayment(db: SupabaseClient, bookingId: string, date: string, now = new Date()): Promise<Result | null> {
+  const { data } = await db.from('booking_upgrades').select('token, target_event_date, deadline').eq('booking_id', bookingId).eq('status', 'open').maybeSingle()
+  const u = data as any
+  if (!u || u.target_event_date !== date || Date.parse(u.deadline) <= now.getTime()) return null
+  const r = await payUpgrade(db, u.token, now)
+  return r.status === 200 ? r : null
+}
+/** The owner said yes to a dearer night: email the guest the payment link.
+ *  They have 24 h, or until 7 PM on the earlier night. */
+export async function requestPayment(db: SupabaseClient, input: { bookingId: string; targetEventId: string; amount: number; by: string; chooseUrl?: string | null }, now = new Date()): Promise<Result> {
+  const { data: b } = await db.from('bookings').select('event_date').eq('id', input.bookingId).maybeSingle()
+  const { data: t } = await db.from('event_dates').select('event_date').eq('id', input.targetEventId).maybeSingle()
+  if (!b || !t) return bad(404, 'Night not found.')
+  const first = [(b as any).event_date, (t as any).event_date].sort()[0]
+  const deadline = Math.min(now.getTime() + 24 * 3600_000, Date.parse(`${first}T19:00:00+07:00`))
+  return createUpgrade(db, { ...input, deadline: new Date(deadline).toISOString() }, now)
 }
 
 type State = 'open' | 'expired' | 'paid' | 'moved' | 'refunded' | 'declined' | 'cancelled'
@@ -131,8 +158,11 @@ export async function guestView(db: SupabaseClient, token: string, now = new Dat
   const b = bk as any
   if (!b || !from || !target) return bad(404, 'This link is not valid.')
   const state = upgradeState(u, now)
+  // Came from a choice link that is still open: "no" goes back to the options.
+  const { data: opt } = await db.from('booking_options').select('token').eq('booking_id', u.booking_id).in('status', ['sent', 'chosen']).maybeSingle()
   const night = (n: any) => ({ nightName: n.night_name, date: n.event_date, startTime: n.startTime })
   return {
+    chooseUrl: opt ? `/my-booking/${(opt as any).token}` : null,
     status: 200, state, amount: u.amount_thb, oldPaid: Number(u.old_total_paid), quantity: u.quantity, message: u.message,
     deadlineLabel: deadlineLabel(u.deadline), canPay: state === 'open' && now.getTime() < Date.parse(u.deadline),
     from: night(from), to: night(target), bookingActive: b.status === 'confirmed',
@@ -147,6 +177,7 @@ export async function declineUpgrade(db: SupabaseClient, token: string): Promise
   if (u.status !== 'open') return bad(409, 'This request is already settled.')
   if (!(await closeOpenUpgrade(db, u.booking_id, 'declined'))) return bad(500, 'Could not save. Please try again.')
   const { data: b } = await db.from('bookings').select('guest_name').eq('id', u.booking_id).maybeSingle()
+  if (u.created_by === 'guest') return { status: 200, ok: true } // they changed their own mind; nothing for the owner
   await tellOwner(`${(b as any)?.guest_name ?? 'Guest'} said no to the ${baht(u.amount_thb)} move`, ['They chose to keep their original night. Nothing changed, and the held seat is free again.'], u.booking_id)
   return { status: 200, ok: true }
 }
@@ -254,6 +285,10 @@ export async function completeUpgrade(db: SupabaseClient, session: any): Promise
   }
   const { error: mErr } = await db.from('booking_upgrades').update({ moved_at: new Date().toISOString() }).eq('id', u.id)
   if (mErr) throw mErr
+  // They picked this night from a choice link: that's answered now.
+  const { error: oErr } = await db.from('booking_options').update({ status: 'resolved', resolution: 'moved', preferred_event_id: u.target_event_id, preferred_date: u.target_event_date, resolved_at: new Date().toISOString(), resolved_note: `by guest, paid ${baht(u.amount_thb)}` })
+    .eq('booking_id', b.id).in('status', ['sent', 'chosen'])
+  if (oErr) console.error('completeUpgrade: choice link not closed', b.id, oErr)
   await logActivity(db, b.guest_id, 'upgraded', b.id, { to: u.target_event_date, amount: u.amount_thb }).catch(() => null)
   await checkVans(db, u.target_event_id, 'vans').catch(() => [])
   await tellOwner(`${who} paid ${baht(u.amount_thb)} and was moved`, [`Now on ${formatEventDateLong(u.target_event_date)}. Total paid: ${baht(total)}.`, email === 'sent' ? 'They got the confirmation email.' : 'The confirmation email didn’t send. Please message them.'], b.id)

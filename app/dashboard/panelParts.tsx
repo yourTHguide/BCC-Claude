@@ -66,7 +66,7 @@ export function AnswersCard({ eventId, answers, onChanged }: { eventId: string; 
             {a.state === 'chosen' && (
               <div style={{ display:'flex', gap:'6px', flexWrap:'wrap' }}>
                 {a.choice === 'refund' && <button disabled={off} style={pill(true)} onClick={() => resolve(a, 'refunded', `Refund ${baht(a.totalPaid)} to ${name} via Stripe?`)}>Approve refund</button>}
-                {a.choice === 'move' && a.wantedDate && <button disabled={off} style={pill(true)} onClick={() => resolve(a, 'moved', `Move ${name} to ${shortDate(a.wantedDate)}?`)}>Approve move</button>}
+                {a.choice === 'move' && a.wantedDate && <button disabled={off} style={pill(true)} onClick={() => resolve(a, 'moved', `Move ${name} to ${shortDate(a.wantedDate)}? If that night costs more, they’re emailed a link to pay the difference first.`)}>Approve move</button>}
                 {a.choice === 'credit' && <button disabled={off} style={pill(true)} onClick={() => resolve(a, 'credited', `Keep ${baht(a.totalPaid)} as credit for ${name}?`)}>Approve credit</button>}
                 {a.choice !== 'credit' && <button disabled={off} style={pill()} onClick={() => resolve(a, 'credited', `Keep ${baht(a.totalPaid)} as credit for ${name} instead?`)}>Credit instead</button>}
                 {a.choice !== 'refund' && <button disabled={off} style={pill()} onClick={() => resolve(a, 'refunded', `Refund ${baht(a.totalPaid)} to ${name} instead?`)}>Refund instead</button>}

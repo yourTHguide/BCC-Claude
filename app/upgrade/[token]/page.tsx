@@ -43,6 +43,7 @@ export default function UpgradePage({ params }: { params: { token: string } }) {
     setBusy(true); setError('')
     const r = await fetch(`/api/upgrade/${params.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) }).catch(() => null)
     const j = r ? await r.json().catch(() => ({})) : { error: 'Connection problem. Please try again.' }
+    if (r?.ok && action === 'decline' && d.chooseUrl) { window.location.href = d.chooseUrl; return }
     if (r?.ok && j.url) { window.location.href = j.url; return }
     setBusy(false)
     if (r?.ok && j.processing) { setPaid(true); return }
@@ -101,7 +102,7 @@ export default function UpgradePage({ params }: { params: { token: string } }) {
             {error && <p role="alert" style={{ color: '#FCA5A5', fontSize: '14px' }}>{error}</p>}
             <button onClick={() => act('pay')} disabled={busy} style={{ ...mainBtn, opacity: busy ? 0.6 : 1 }}>{busy ? 'One moment…' : `Pay ${baht(d.amount)} and move`}</button>
             {!sure ? (
-              <button onClick={() => setSure(true)} disabled={busy} style={secondBtn}>No thanks, keep {pretty(d.from.date)}</button>
+              <button onClick={() => (d.chooseUrl ? act('decline') : setSure(true))} disabled={busy} style={secondBtn}>{d.chooseUrl ? 'Choose something else' : `No thanks, keep ${pretty(d.from.date)}`}</button>
             ) : (
               <div style={{ ...card, marginTop: '14px' }} role="group" aria-label="Confirm">
                 <b style={{ fontSize: '16px' }}>Keep {pretty(d.from.date)}?</b>

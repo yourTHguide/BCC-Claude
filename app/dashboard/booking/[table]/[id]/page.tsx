@@ -241,8 +241,10 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
                   <p className="text-sm font-semibold">2. Suggest a night {ota ? '' : <span className="font-normal text-white/50">(optional — or let them pick any night on sale)</span>}</p>
                   <NightCalendar dates={futureDates} today={d.today} current={b.eventDate} picked={suggest} onPick={(k) => setSuggest(k === suggest ? '' : k)} />
                   {suggested && <p className="mt-2 text-sm text-white/80">Suggesting <b>{pretty(suggested.date)} · {suggested.nightName}</b>
-                    <span className="text-white/50"> — {suggested.kind === 'weekend' ? 'no night yet; it waits for you if they pick it' : suggested.on ? 'on sale: they’re moved straight away if they pick it' : 'off sale: it waits for you if they pick it'}</span>
-                    <button onClick={() => setSuggest('')} className="ml-2 text-xs text-white/50 underline">clear</button></p>}
+                    <span className="text-white/50"> — {suggested.kind === 'weekend' ? 'no night yet; it waits for you if they pick it' : suggested.full ? 'full: it waits for you if they pick it' : suggested.on ? 'on sale: they’re moved straight away if they pick it' : 'off sale: it waits for you if they pick it'}</span>
+                    <button onClick={() => setSuggest('')} className="ml-2 text-xs text-white/50 underline">clear</button>
+                    {!ota && suggested.pay > 0 && <span className="mt-2 block rounded-lg border border-amber-300/40 bg-amber-400/10 p-3 text-amber-100">Costs <b>{baht(suggested.pay)}</b> more. The guest sees this and pays it before they’re moved.</span>}
+                    {!ota && suggested.credit > 0 && <span className="mt-2 block rounded-lg border border-emerald-400/40 bg-emerald-500/10 p-3 text-emerald-100">Costs <b>{baht(suggested.credit)}</b> less. The guest keeps the rest as credit.</span>}</p>}
                 </div>
               )}
               <div>
@@ -252,7 +254,7 @@ export default function ChangeBookingPage({ params }: { params: { table: string;
               </div>
               <div className="rounded-lg bg-white/[0.04] p-3 text-xs text-white/55">
                 {ota ? `Writes a message for the ${b.sourceLabel} inbox. Nothing changes until the guest answers.`
-                  : 'Credit is done at once. A night on sale with seats moves them at once. A refund, or a night that is off or full, waits for you. No answer in 48 h → credit.'}
+                  : 'Credit is done at once. A night on sale with seats moves them at once: a dearer night after they pay the difference, a cheaper one with the rest kept as credit. A refund, or a night that is off or full, waits for you. No answer in 48 h → credit.'}
               </div>
               <button disabled={busy || !!o || !allowed.filter((a) => !(ota && a === 'credit')).length || (!ota && !b.email)} onClick={sendChoice} className={`${btn} w-full bg-accent-primary py-3`}>
                 {ota ? 'Write the message' : b.email ? 'Send link to guest' : 'No email on file — use “Do it for the guest”'}

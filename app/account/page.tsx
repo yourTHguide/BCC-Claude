@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import MoveCalendar from '@/components/MoveCalendar'
+import { GapNote, moveLabel } from '@/components/GapNote'
 
 // My account (Nov 2026): a guest signs in with a code sent to their email
 // and sees their bookings, tickets and credit, and can update their details.
@@ -94,8 +95,10 @@ function ChangePanel({ b, onDone, onClose }: { b: Booking; onDone: (msg: string)
     setBusy(true); setError('')
     const r = await fetch(`/api/account/bookings/${b.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, targetEventId: target?.eventId ?? null, note }) }).catch(() => null)
     const j = await r?.json().catch(() => ({}))
+    if (r?.ok && j.url) { window.location.href = j.url; return } // pay the difference
     setBusy(false)
     if (!r?.ok) { setError(j?.error || 'Something went wrong.'); return }
+    if (j.processing) { setError('Your payment is being confirmed. You’ll get an email in a moment.'); return }
     onDone(j.done
       ? (kind === 'move' ? `Done — you’re now booked for ${pretty(j.date)}. Your new ticket is on its way by email.` : 'Done — your booking is now credit. You can use it any time with “Book with my credit”.')
       : 'Request sent — our team will confirm by email shortly. Your booking stays as it is until then.')
@@ -119,6 +122,7 @@ function ChangePanel({ b, onDone, onClose }: { b: Booking; onDone: (msg: string)
             <>
               <MoveCalendar dates={opts.dates} value={date} onPick={setDate} />
               {target && <p style={{ fontSize: '14px', margin: '10px 0 0' }}><b>{pretty(date)}</b> · {target.nightName}</p>}
+              {target && <GapNote night={target} quantity={b.quantity} now={instant} />}
             </>
           ) : <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.6)' }}>No other nights with room right now — message us on WhatsApp.</p>)}
           {kind && !instant && (
@@ -131,7 +135,7 @@ function ChangePanel({ b, onDone, onClose }: { b: Booking; onDone: (msg: string)
       <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
         <button onClick={submit} disabled={busy || !kind || (kind === 'move' && !target)}
           style={{ flex: 1, height: '44px', borderRadius: '10px', border: 'none', background: 'linear-gradient(135deg,#EA003A,#820065)', color: '#fff', fontWeight: 700, fontFamily: 'inherit', cursor: 'pointer', opacity: busy || !kind || (kind === 'move' && !target) ? 0.5 : 1 }}>
-          {busy ? 'Saving…' : instant ? (kind === 'credit' ? 'Turn into credit' : 'Move my booking') : 'Send request'}
+          {busy ? 'Saving…' : instant ? (kind === 'credit' ? 'Turn into credit' : moveLabel(target, true, 'Move my booking')) : 'Send request'}
         </button>
         <button onClick={onClose} style={{ height: '44px', padding: '0 16px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.2)', background: 'transparent', color: '#fff', fontFamily: 'inherit', cursor: 'pointer' }}>Close</button>
       </div>

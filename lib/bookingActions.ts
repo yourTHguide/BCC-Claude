@@ -13,7 +13,7 @@ import type { Storefront } from '@/lib/storefront'
 import type { AdminRole } from '@/lib/admin-auth'
 import { bangkokToday } from '@/lib/dates'
 import { heldSeats } from '@/lib/heldSeats'
-import { closeOpenUpgrade, paidUpgrades, refundUpgrade, type PaidUpgrade } from '@/lib/upgradeSeats'
+import { cheaperNightCredit, closeOpenUpgrade, paidUpgrades, refundUpgrade, type PaidUpgrade } from '@/lib/upgradeSeats'
 import { generateBookingUpdateEmail, bookingUpdateSubject, themeForNight, type RefundMode } from '@/emails/booking-update'
 
 export const BOOKING_ACTION_ROLES: AdminRole[] = ['owner']
@@ -198,12 +198,16 @@ export async function cancelBooking(db: Db, input: CancelInput): Promise<ActionR
   if (effective === 'stripe') {
     if (!booking.stripe_payment_id) return fail(400, 'This booking has no Stripe payment on file. Choose "Refund manually" or "No refund".')
     let extra: PaidUpgrade[]
-    try { extra = await paidUpgrades(db, bookingId) } catch (e) {
+    let kept = 0 // already given back as credit (moved to a cheaper night)
+    try { extra = await paidUpgrades(db, bookingId); kept = await cheaperNightCredit(db, bookingId) } catch (e) {
       console.error('cancelBooking: could not read upgrades', e)
       return fail(500, 'Could not check this booking’s payments. Nothing was refunded. Try again.')
     }
+    const left = Math.round(Number(booking.total_paid ?? 0))
+    if (kept > 0 && (extra.length || left <= 0)) return fail(409, `This guest changed price more than once, so refund ฿${left} by hand in Stripe, then choose "Refund manually". The other ฿${kept} is their credit.`)
     try {
-      const refund = await stripe.refunds.create({ payment_intent: booking.stripe_payment_id })
+      // Part of the payment became credit: only the rest goes back to the card.
+      const refund = await stripe.refunds.create({ payment_intent: booking.stripe_payment_id, ...(kept > 0 ? { amount: left * 100 } : {}) })
       refundId = refund.id
     } catch (refundErr: any) {
       console.error('Stripe refund error:', refundErr)

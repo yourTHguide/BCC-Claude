@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import MoveCalendar from '@/components/MoveCalendar'
+import { GapNote, gapShort, moveLabel } from '@/components/GapNote'
 
 // The guest's own booking page (from the "not enough guests" email). Choose a
 // full refund, a move to another date (pick a night or write a preference),
@@ -150,6 +151,7 @@ export default function MyBookingPage({ params }: { params: { token: string } })
                         </p>
                       ) : null
                     })()}
+                    {night && d.dates.some((y: any) => y.date === night) && <GapNote night={d.dates.find((y: any) => y.date === night)} quantity={d.booking.quantity} now={false} />}
                     <label style={{ display: 'block', fontSize: '13px', color: 'rgba(255,255,255,0.7)', marginTop: '12px' }}>Or tell us what suits you (optional)
                       <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="e.g. any Friday or Saturday in January" style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '6px', borderRadius: '10px', padding: '10px', background: 'rgba(255,255,255,0.07)', color: '#fff', border: '1px solid rgba(255,255,255,0.15)', fontSize: '14px', fontFamily: 'inherit' }} />
                     </label>
@@ -196,8 +198,10 @@ function GuestChoice({ d, token, onSaved }: { d: any; token: string; onSaved: (d
     setBusy(true); setError('')
     const r = await fetch(`/api/my-booking/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
     const j = r ? await r.json().catch(() => ({})) : { error: 'Connection problem. Please try again.' }
+    if (r?.ok && j.url) { window.location.href = j.url; return } // pay the difference
     setBusy(false)
     if (!r?.ok) return setError(j.error || 'Could not save.')
+    if (j.processing) return setError('Your payment is being confirmed. You’ll get an email in a moment.')
     onSaved(!!j.done)
   }
   const back = <button type="button" onClick={() => { setStep('menu'); setError('') }} style={linkBtn}>← Back to the options</button>
@@ -206,20 +210,22 @@ function GuestChoice({ d, token, onSaved }: { d: any; token: string; onSaved: (d
   if (step === 'accept' && d.proposed) return (
     <div style={card}>
       <b style={{ fontSize: '17px' }}>Move to {pretty(d.proposed.date)}?</b>
-      <p style={{ fontSize: '14px', margin: '8px 0 12px', color: 'rgba(255,255,255,0.75)' }}>{d.proposed.nightName} · same {d.booking.quantity} ticket{d.booking.quantity === 1 ? '' : 's'}. {d.proposed.onSale ? 'You’re moved straight away and your new ticket comes by email.' : 'We’ll confirm by email shortly.'}</p>
-      {err}<button onClick={() => send({ choice: 'accept' })} disabled={busy} style={{ ...mainBtn, opacity: busy ? 0.5 : 1 }}>{busy ? 'Saving…' : 'Yes, move me'}</button>{back}
+      <p style={{ fontSize: '14px', margin: '8px 0 12px', color: 'rgba(255,255,255,0.75)' }}>{d.proposed.nightName} · same {d.booking.quantity} ticket{d.booking.quantity === 1 ? '' : 's'}. {d.proposed.pay ? '' : d.proposed.onSale ? 'You’re moved straight away and your new ticket comes by email.' : 'We’ll confirm by email shortly.'}</p>
+      <div style={{ marginBottom: '14px' }}><GapNote night={d.proposed} quantity={d.booking.quantity} now={d.proposed.onSale} /></div>
+      {err}<button onClick={() => send({ choice: 'accept' })} disabled={busy} style={{ ...mainBtn, opacity: busy ? 0.5 : 1 }}>{busy ? 'One moment…' : moveLabel(d.proposed, d.proposed.onSale, 'Yes, move me')}</button>{back}
     </div>
   )
   if (step === 'pick') return (
     <div style={card}>
       <b style={{ fontSize: '17px' }}>Pick another night</b>
       <MoveCalendar dates={d.dates} value={night} onPick={setNight} />
-      {picked && <p style={{ fontSize: '14px', margin: '10px 0 0' }}><b>{pretty(night)}</b> · {picked.nightName} <span style={{ color: 'rgba(255,255,255,0.6)' }}>{picked.onSale ? '— you’re moved straight away' : '— we’ll confirm by email'}</span></p>}
+      {picked && <p style={{ fontSize: '14px', margin: '10px 0 0' }}><b>{pretty(night)}</b> · {picked.nightName} <span style={{ color: 'rgba(255,255,255,0.6)' }}>{picked.pay ? '' : picked.onSale ? '— you’re moved straight away' : '— we’ll confirm by email'}</span></p>}
+      {picked && <GapNote night={picked} quantity={d.booking.quantity} now={picked.onSale} />}
       <label style={{ display: 'block', fontSize: '13px', color: 'rgba(255,255,255,0.7)', marginTop: '12px' }}>None of these work? Tell us what suits you
         <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="e.g. any Saturday in January" style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '6px', borderRadius: '10px', padding: '10px', background: 'rgba(255,255,255,0.07)', color: '#fff', border: '1px solid rgba(255,255,255,0.15)', fontSize: '14px', fontFamily: 'inherit' }} />
       </label>
       {err}<button onClick={() => send({ choice: 'move', preferredDate: night || null, note })} disabled={busy || (!night && note.trim().length < 3)} style={{ ...mainBtn, opacity: busy || (!night && note.trim().length < 3) ? 0.5 : 1 }}>
-        {busy ? 'Saving…' : night ? 'Move me to this night' : 'Send my preference'}</button>{back}
+        {busy ? 'One moment…' : night ? moveLabel(picked, !!picked?.onSale, 'Move me to this night') : 'Send my preference'}</button>{back}
     </div>
   )
   if (step === 'credit') return (
@@ -243,13 +249,13 @@ function GuestChoice({ d, token, onSaved }: { d: any; token: string; onSaved: (d
         <button type="button" onClick={() => setStep('accept')} style={big(true)}>
           <span style={{ display: 'block', fontSize: '12px', letterSpacing: '0.12em', textTransform: 'uppercase', opacity: 0.85, fontWeight: 600 }}>Our suggestion</span>
           <b style={{ display: 'block', fontSize: '19px', marginTop: '4px' }}>Keep your night on {pretty(d.proposed.date)}</b>
-          <span style={{ fontSize: '14px', opacity: 0.85 }}>{d.proposed.nightName}</span>
+          <span style={{ fontSize: '14px', opacity: 0.85 }}>{d.proposed.nightName}{gapShort(d.proposed) ? ` · ${gapShort(d.proposed).slice(1)}${d.proposed.pay ? ' to pay' : ' back as credit'}` : ''}</span>
         </button>
       )}
       <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.75)', margin: '6px 0 10px' }}>{d.proposed && allowed.includes('move') ? 'Or choose:' : 'What would you like to do?'}</p>
       {allowed.includes('move') && (
         <button type="button" onClick={() => setStep('pick')} style={big(false)}><b style={{ fontSize: '15px' }}>{d.proposed ? 'Pick another night' : 'Move to another night'}</b>
-          <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.6)', marginTop: '2px' }}>Nights on sale move you straight away.</div></button>
+          <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.6)', marginTop: '2px' }}>Nights on sale move you straight away. If the price is different, you’ll see it on the calendar.</div></button>
       )}
       {allowed.includes('credit') && (
         <button type="button" onClick={() => setStep('credit')} style={big(false)}><b style={{ fontSize: '15px' }}>Keep it as credit</b>
