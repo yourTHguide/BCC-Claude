@@ -4,7 +4,6 @@ import { declineUpgrade, guestView, payUpgrade } from '@/lib/upgrades'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
-export const preferredRegion = 'sin1' // next to the database (Singapore): many small lookups
 
 // The guest's "pay the difference and move" page. The token is the only key.
 //   GET → what to show.  POST { action: 'pay' | 'decline' }
