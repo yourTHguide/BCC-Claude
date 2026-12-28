@@ -66,9 +66,12 @@ interface SeatKey {
 
 // Seats already taken per (event_date, night_slug): confirmed direct
 // bookings + OTA bookings — exactly the dashboard's guest count
-// (lib/operator/queue.ts). Uses only long-standing columns so it works on
-// every database (Preview's schema predates newer status columns). Only
-// called for events that have a capacity.
+// (lib/vanData.ts). OTA bookings that were refunded or are owed a refund stay
+// in the table for the records but free their seats (28 Dec 2026: NYE showed
+// full at 44 of 50 because 7 refunded seats were still counted). Only called
+// for events that have a capacity.
+const OTA_SEAT_FREED = new Set(['refunded', 'didnt_happen_refund_owed'])
+
 export async function seatsTaken(supabase: SupabaseClient, keys: SeatKey[]): Promise<Map<string, number>> {
   const taken = new Map<string, number>()
   if (keys.length === 0) return taken
@@ -77,13 +80,13 @@ export async function seatsTaken(supabase: SupabaseClient, keys: SeatKey[]): Pro
   const [{ data: direct, error: e1 }, { data: ota, error: e2 }] = await Promise.all([
     supabase.from('bookings').select('event_date, night_slug, quantity')
       .in('event_date', dates).in('night_slug', slugs).eq('status', 'confirmed'),
-    supabase.from('ota_bookings').select('event_date, night_slug, quantity')
+    supabase.from('ota_bookings').select('event_date, night_slug, quantity, booking_status')
       .in('event_date', dates).in('night_slug', slugs),
   ])
   if (e1 || e2) throw e1 ?? e2
   const add = (k: string, q: number | null) => taken.set(k, (taken.get(k) ?? 0) + (q ?? 0))
   for (const b of direct ?? []) add(`${b.event_date}|${b.night_slug}`, b.quantity)
-  for (const o of ota ?? []) add(`${o.event_date}|${o.night_slug}`, o.quantity)
+  for (const o of ota ?? []) if (!OTA_SEAT_FREED.has(o.booking_status ?? '')) add(`${o.event_date}|${o.night_slug}`, o.quantity)
   return taken
 }
 
