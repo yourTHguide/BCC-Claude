@@ -6,6 +6,7 @@ import { fetchBokunBookings } from '@/lib/bokun/sync'
 import { ACTIVE_STATUSES } from '@/lib/bokun/normalize'
 import { BCC_PRODUCT_SLUG } from '@/lib/bookingAvailability'
 import { ensureGuest } from '@/lib/guests'
+import { noEmoji } from '@/lib/noEmoji'
 
 // "Your night" page (owner, 28 Nov 2026): bkkclubcrawl.com/night.
 // The guest leaves the name on their booking, email, WhatsApp number and the
@@ -234,7 +235,7 @@ export function waMessage(name: string, link: string, date: string, nightName: s
   const when = date === addDays(bangkokToday(now), 1) ? `tomorrow, ${day}` : day
   return `Hi ${first}! 🎉 Here’s the WhatsApp group for ${nightName ?? 'Bangkok Club Crawl'}:\n${link}\n\n📅 It’s ${when}, 9:30 PM sharp. See you there! 😊`
 }
-export const waLink = (phone: string, text: string) => `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`
+export const waLink = (phone: string, text: string) => `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(noEmoji(text))}`
 
 // One person, one line (owner, 30 Dec 2026): guests often check in twice.
 // Same WhatsApp number, or same name with the same booking or email (they

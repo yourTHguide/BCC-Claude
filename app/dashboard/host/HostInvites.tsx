@@ -1,5 +1,6 @@
 'use client'
 
+import { noEmoji } from '@/lib/noEmoji'
 import { useEffect, useState } from 'react'
 
 // Phase 3C on the host view: "+ Create booking" makes a personal invite link
@@ -99,7 +100,7 @@ export default function HostInvites({ commissionPerTicket, onCreated }: { commis
                 <button onClick={() => { navigator.clipboard?.writeText(link); setCopied(true) }} style={{ height: '42px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)', background: 'transparent', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>
                   {copied ? 'Copied ✓' : 'Copy link'}
                 </button>
-                <a href={`https://wa.me/${form.guestPhone.replace(/\D/g, '')}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer"
+                <a href={`https://wa.me/${form.guestPhone.replace(/\D/g, '')}?text=${encodeURIComponent(noEmoji(message))}`} target="_blank" rel="noopener noreferrer"
                   style={{ height: '42px', borderRadius: '8px', background: '#25D366', color: '#062', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}>
                   Send on WhatsApp
                 </a>

@@ -1,3 +1,4 @@
+import { noEmoji } from '@/lib/noEmoji'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysISO } from '@/lib/dates'
 import { bangkokNow } from '@/lib/bookingAvailability'
@@ -26,7 +27,7 @@ const round = (n: number) => Math.round(n)
 
 /** Share link that opens the app with the message ready; you pick the venue's group. */
 export function shareUrl(channel: Channel, text: string): string {
-  const t = encodeURIComponent(text)
+  const t = encodeURIComponent(channel === 'line' ? text : noEmoji(text))
   return channel === 'line' ? `https://line.me/R/share?text=${t}` : `https://wa.me/?text=${t}`
 }
 

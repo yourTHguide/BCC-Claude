@@ -1,22 +1,13 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { DIALS, dialOf } from '@/lib/dialCodes'
 
 // bkkclubcrawl.com/night — one link for every guest (website and OTA).
 // 1. The form: name on booking, email, WhatsApp, date booked → matched to the booking.
 // 2. Saved (matched) / checking (not matched yet).
 // 3. On their night, once the owner adds the group link: Join + meeting point.
 // What to know is always on the page. Logic: lib/nightJoin.ts.
-
-const CODES: [string, string][] = [
-  ['+44', '🇬🇧 +44'], ['+1', '🇺🇸 +1'], ['+61', '🇦🇺 +61'], ['+64', '🇳🇿 +64'], ['+353', '🇮🇪 +353'], ['+49', '🇩🇪 +49'], ['+33', '🇫🇷 +33'],
-  ['+31', '🇳🇱 +31'], ['+32', '🇧🇪 +32'], ['+41', '🇨🇭 +41'], ['+34', '🇪🇸 +34'], ['+39', '🇮🇹 +39'], ['+351', '🇵🇹 +351'], ['+46', '🇸🇪 +46'],
-  ['+47', '🇳🇴 +47'], ['+45', '🇩🇰 +45'], ['+358', '🇫🇮 +358'], ['+48', '🇵🇱 +48'], ['+43', '🇦🇹 +43'], ['+420', '🇨🇿 +420'], ['+7', '🇷🇺 +7'],
-  ['+972', '🇮🇱 +972'], ['+971', '🇦🇪 +971'], ['+91', '🇮🇳 +91'], ['+65', '🇸🇬 +65'], ['+60', '🇲🇾 +60'], ['+62', '🇮🇩 +62'], ['+63', '🇵🇭 +63'],
-  ['+84', '🇻🇳 +84'], ['+86', '🇨🇳 +86'], ['+852', '🇭🇰 +852'], ['+886', '🇹🇼 +886'], ['+81', '🇯🇵 +81'], ['+82', '🇰🇷 +82'], ['+66', '🇹🇭 +66'],
-  ['+55', '🇧🇷 +55'], ['+52', '🇲🇽 +52'], ['+54', '🇦🇷 +54'], ['+27', '🇿🇦 +27'],
-]
-const REGION_CODE: Record<string, string> = { GB: '+44', US: '+1', CA: '+1', AU: '+61', NZ: '+64', IE: '+353', DE: '+49', FR: '+33', NL: '+31', BE: '+32', CH: '+41', ES: '+34', IT: '+39', PT: '+351', SE: '+46', NO: '+47', DK: '+45', FI: '+358', PL: '+48', AT: '+43', CZ: '+420', IL: '+972', AE: '+971', IN: '+91', SG: '+65', MY: '+60', ID: '+62', PH: '+63', VN: '+84', CN: '+86', HK: '+852', TW: '+886', JP: '+81', KR: '+82', TH: '+66', BR: '+55', MX: '+52', AR: '+54', ZA: '+27' }
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const todayBkk = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
@@ -100,7 +91,7 @@ export default function NightPage() {
   const [edit, setEdit] = useState(false)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
-  const [code, setCode] = useState('+44')
+  const [country, setCountry] = useState('') // two letters; guessed from the phone's region
   const [phone, setPhone] = useState('')
   const [date, setDate] = useState('')
   const [busy, setBusy] = useState(false)
@@ -108,11 +99,14 @@ export default function NightPage() {
 
   useEffect(() => {
     const region = (navigator.language || '').split('-')[1]?.toUpperCase()
-    if (region && REGION_CODE[region]) setCode(REGION_CODE[region])
+    if (region && dialOf(region)) setCountry(region)
     fetch('/api/night', { cache: 'no-store' }).then((r) => r.json()).then(setS).catch(() => setS({ state: 'form' }))
   }, [])
 
   async function submit() {
+    const own = /^\s*(\+|00)/.test(phone) // typed with its own country code
+    if (!country && !own) { setError('Please choose your country code.'); return }
+    const code = dialOf(country)
     setBusy(true); setError('')
     const r = await fetch('/api/night', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, email, code, phone, date }) }).catch(() => null)
     const j = await r?.json().catch(() => ({}))
@@ -146,10 +140,11 @@ export default function NightPage() {
                 <div style={label}>
                   <span>WhatsApp number</span>
                   <div style={{ display: 'flex', gap: '8px' }}>
-                    <select aria-label="Country code" value={code} onChange={(e) => setCode(e.target.value)} style={{ ...field, width: 'auto', padding: '0 8px', fontSize: '15px' }}>
-                      {CODES.map(([v, l]) => <option key={l} value={v}>{l}</option>)}
+                    <select aria-label="Country code" value={country} onChange={(e) => setCountry(e.target.value)} style={{ ...field, width: '128px', flexShrink: 0, padding: '0 8px', fontSize: '15px', textOverflow: 'ellipsis' }}>
+                      <option value="">Country</option>
+                      {DIALS.map((d) => <option key={d.iso} value={d.iso} style={{ color: '#111' }}>{d.flag} {d.code} {d.name}</option>)}
                     </select>
-                    <input aria-label="WhatsApp number" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel-national" inputMode="tel" placeholder="7700 900123" style={{ ...field, flex: 1 }} />
+                    <input aria-label="WhatsApp number" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel-national" inputMode="tel" placeholder="Your number" style={{ ...field, flex: 1 }} />
                   </div>
                 </div>
                 <div style={label}>
