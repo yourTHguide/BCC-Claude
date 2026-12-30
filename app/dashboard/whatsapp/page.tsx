@@ -39,7 +39,7 @@ export default function WhatsAppListPage() {
     load()
   }
 
-  const unsent = d?.matched?.filter((m: any) => !m.sentAt) ?? []
+  const unsent = d?.matched?.filter((m: any) => !m.sentAt && !m.cancelled) ?? []
   return (
     <div className="min-h-screen bg-bg-primary px-4 py-6 font-inter text-white">
       <div className="mx-auto max-w-2xl space-y-4">
@@ -75,7 +75,7 @@ export default function WhatsAppListPage() {
                     <b>{m.name}</b> <span className="text-white/50">· {m.phone}</span>
                     <div className="text-xs text-white/50">Booking: {m.matchedName} ({KIND[m.matchKind] ?? m.matchKind}){m.email ? ` · ${m.email}` : ''}</div>
                   </div>
-                  {m.sentAt ? <span className="text-xs text-emerald-300">✓ Sent</span> : m.waUrl ? (
+                  {m.cancelled ? <span className="text-xs font-semibold text-rose-300">Booking cancelled or moved{m.sentAt ? ' · link was sent' : ''}</span> : m.sentAt ? <span className="text-xs text-emerald-300">✓ Sent</span> : m.waUrl ? (
                     <a href={m.waUrl} target="_blank" rel="noopener noreferrer" onClick={() => act(m.id, { action: 'sent' }, `Marked ${m.name} as sent.`)}
                       className="rounded-lg bg-[#25D366] px-3 py-2 text-xs font-semibold text-[#062b14]">Send on WhatsApp</a>
                   ) : <span className="text-xs text-white/40">Send once the group link is set</span>}

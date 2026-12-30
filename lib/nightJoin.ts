@@ -13,8 +13,9 @@ import { ensureGuest } from '@/lib/guests'
 // imported OTA, and Bókun read live (nothing is imported) — so the group link
 // only ever goes to real guests. Unmatched entries are re-checked every 15
 // minutes; still unmatched by 5 PM on the day, the owner matches or ignores.
-// The page shows the Join button and meeting point only to a matched guest,
-// on their own night, once the owner has added the group link.
+// The page shows the Join button and meeting point only to a matched guest
+// whose booking is still active, as soon as the owner has added the group link
+// (owner, 30 Dec 2026: also before the day — New Year's guests check in early).
 
 export const DEVICE_COOKIE = 'bcc_night'
 export const RECHECK_MINUTES = 10
@@ -129,7 +130,7 @@ export function cleanPhone(code: unknown, number: unknown): string | null {
 export type PageState =
   | { state: 'form' }
   | { state: 'saved' | 'checking'; name: string; date: string; phone: string }
-  | { state: 'join'; name: string; date: string; nightName: string; groupLink: string; meetUp: string | null }
+  | { state: 'join'; name: string; date: string; nightName: string; groupLink: string; meetUp: string | null; tonight: boolean }
 
 export async function submitJoin(db: SupabaseClient, input: { name?: unknown; email?: unknown; code?: unknown; phone?: unknown; date?: unknown }, device: string, now = new Date()) {
   const name = String(input.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 80)
@@ -168,6 +169,23 @@ async function nightOn(db: SupabaseClient, date: string, eventId: string | null)
   return list.find((r) => r.whatsapp_group_link) ?? list.find((r) => r.is_open) ?? list[0] ?? null
 }
 
+// Matched earlier, but is that booking still on for this date? Cancelled or
+// moved bookings must not open the group. If it can't be read, assume it is.
+async function activeIds(db: SupabaseClient, date: string, rows: any[]): Promise<Set<string>> {
+  const ids = (kind: string) => Array.from(new Set(rows.filter((r) => r.match_kind === kind && r.booking_id).map((r) => String(r.booking_id))))
+  const web = ids('bookings'), ota = ids('ota_bookings')
+  const [w, o] = await Promise.all([
+    web.length ? db.from('bookings').select('id, status, event_date').in('id', web) : { data: [], error: null },
+    ota.length ? db.from('ota_bookings').select('id, booking_status, event_date').in('id', ota) : { data: [], error: null },
+  ])
+  if (w.error || o.error) { console.error('night join: booking check failed', w.error ?? o.error); return new Set([...web, ...ota]) }
+  return new Set([
+    ...((w.data ?? []) as any[]).filter((b) => b.status === 'confirmed' && b.event_date === date).map((b) => String(b.id)),
+    ...((o.data ?? []) as any[]).filter((b) => !['refunded', 'didnt_happen_refund_owed'].includes(b.booking_status ?? '') && b.event_date === date).map((b) => String(b.id)),
+  ])
+}
+const stillOn = (r: any, active: Set<string>) => !['bookings', 'ota_bookings'].includes(r.match_kind) || !r.booking_id || active.has(String(r.booking_id))
+
 // What this phone sees on /night.
 export async function pageState(db: SupabaseClient, device: string | null, now = new Date()): Promise<PageState> {
   if (!device) return { state: 'form' }
@@ -177,9 +195,10 @@ export async function pageState(db: SupabaseClient, device: string | null, now =
   const r = rows.find((x) => x.status === 'matched') ?? rows[0]
   if (!r) return { state: 'form' }
   if (r.status === 'pending') return { state: 'checking', name: r.name, date: r.event_date, phone: r.phone }
-  if (r.event_date === today) {
-    const night = await nightOn(db, r.event_date, r.event_id)
-    if (night?.whatsapp_group_link) return { state: 'join', name: r.name, date: r.event_date, nightName: night.night_name, groupLink: night.whatsapp_group_link, meetUp: night.meet_up_location ?? null }
+  const night = await nightOn(db, r.event_date, r.event_id)
+  if (night?.whatsapp_group_link) {
+    if (!stillOn(r, await activeIds(db, r.event_date, [r]))) return { state: 'checking', name: r.name, date: r.event_date, phone: r.phone }
+    return { state: 'join', name: r.name, date: r.event_date, nightName: night.night_name, groupLink: night.whatsapp_group_link, meetUp: night.meet_up_location ?? null, tonight: r.event_date === today }
   }
   return { state: 'saved', name: r.name, date: r.event_date, phone: r.phone }
 }
@@ -206,9 +225,13 @@ export async function recheckPending(db: SupabaseClient, now = new Date()) {
 }
 
 // ── Owner ───────────────────────────────────────────────────────────────────
-export function waMessage(name: string, link: string) {
+export function waMessage(name: string, link: string, date: string, nightName: string | null, now = new Date()) {
   const first = String(name).trim().split(/\s+/)[0] || 'there'
-  return `Hi ${first}! 🎉 Here’s the WhatsApp group for tonight’s Bangkok Club Crawl:\n${link}\n\nYour host is already inside and happy to help 😊 See you at 9:30 PM sharp!`
+  if (date === bangkokToday(now)) return `Hi ${first}! 🎉 Here’s the WhatsApp group for tonight’s Bangkok Club Crawl:\n${link}\n\nYour host is already inside and happy to help 😊 See you at 9:30 PM sharp!`
+  // Sent before the day: name the date, never "tonight".
+  const day = new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
+  const when = date === addDays(bangkokToday(now), 1) ? `tomorrow, ${day}` : day
+  return `Hi ${first}! 🎉 Here’s the WhatsApp group for ${nightName ?? 'Bangkok Club Crawl'}:\n${link}\n\n📅 It’s ${when}, 9:30 PM sharp. See you there! 😊`
 }
 export const waLink = (phone: string, text: string) => `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`
 
@@ -216,7 +239,8 @@ export async function ownerList(db: SupabaseClient, date: string) {
   const [{ data }, night] = await Promise.all([db.from('night_joins').select('*').eq('event_date', date), nightOn(db, date, null)])
   const rows = ((data ?? []) as any[]).sort((a, b) => a.created_at.localeCompare(b.created_at))
   const link = night?.whatsapp_group_link ?? null
-  const view = (r: any) => ({ id: r.id, name: r.name, email: r.email, phone: r.phone, status: r.status, matchedName: r.matched_name, matchKind: r.match_kind, sentAt: r.sent_at, createdAt: r.created_at, waUrl: link ? waLink(r.phone, waMessage(r.name, link)) : null })
+  const active = await activeIds(db, date, rows.filter((r) => r.status === 'matched'))
+  const view = (r: any) => ({ cancelled: r.status === 'matched' && !stillOn(r, active), id: r.id, name: r.name, email: r.email, phone: r.phone, status: r.status, matchedName: r.matched_name, matchKind: r.match_kind, sentAt: r.sent_at, createdAt: r.created_at, waUrl: link ? waLink(r.phone, waMessage(r.name, link, date, night?.night_name ?? null)) : null })
   const pending = rows.filter((r) => r.status === 'pending')
   return {
     date, nightName: night?.night_name ?? null, groupLink: link,

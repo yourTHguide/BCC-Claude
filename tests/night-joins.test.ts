@@ -49,20 +49,25 @@ test('name matching: typos, order, initials, first name only', () => {
   assert.equal(nj.nameScore('Peter Parker', 'John Smith'), 0)
 })
 
-test('matched by name: saved; same link shows Join + meeting point only on the night with a group link', async () => {
+test('matched by name: saved; same link shows Join + meeting point as soon as the group link is set', async () => {
   const r = await post({ name: 'Jon Smith', email: '', code: '+44', phone: '07700 900123', date: future })
   assert.equal(r.status, 200, JSON.stringify(r.json))
   assert.deepEqual([r.json.state, r.json.phone], ['saved', '+447700900123'])
   const row = db.tables.night_joins[0]
   assert.deepEqual([row.status, row.match_kind, row.booking_id], ['matched', 'bookings', 'b1'])
-  // Group link set, but it's not the night yet → still "saved".
+  assert.equal((await get(r.cookie)).state, 'saved', 'no link yet')
+  // Group link set days before → Join already shows (not "tonight").
   night.whatsapp_group_link = 'https://chat.whatsapp.com/abc'
   night.meet_up_location = 'Levels Club'
-  assert.equal((await get(r.cookie)).state, 'saved')
+  const early = await get(r.cookie)
+  assert.deepEqual([early.state, early.tonight, early.groupLink], ['join', false, 'https://chat.whatsapp.com/abc'])
+  // A guest who checks in after the link is set gets the button straight away.
+  assert.equal((await post({ name: 'Maria Garcia', code: '+34', phone: '612345678', date: future })).json.state, 'join')
   // On the night → Join.
   night.event_date = today; row.event_date = today
   db.tables.bookings[0].event_date = today
   const s = await get(r.cookie)
+  assert.equal(s.tonight, true)
   assert.deepEqual([s.state, s.groupLink, s.meetUp], ['join', 'https://chat.whatsapp.com/abc', 'Levels Club'])
   // Another phone (no cookie) sees only the form.
   assert.equal((await get()).state, 'form')
@@ -135,4 +140,27 @@ test('first name only, surname only, or a one-letter slip match when only one bo
   assert.equal(nj.pickMatch({ name: 'John', email: null }, [...night, c('John Brown')]), null)
   assert.equal(nj.pickMatch({ name: 'Jon', email: null }, [...night, c('Joan Brown')]), null)
   assert.equal(nj.pickMatch({ name: 'Peter', email: null }, night), null)
+})
+
+test('cancelled or moved bookings lose the button, and the owner sees it', async () => {
+  night.whatsapp_group_link = 'https://chat.whatsapp.com/abc'
+  const m = await post({ name: 'Maria Garcia', code: '+34', phone: '612345678', date: future })
+  const j = await post({ name: 'John Smith', code: '+44', phone: '7700900123', date: future })
+  assert.deepEqual([m.json.state, j.json.state], ['join', 'join'])
+  db.tables.ota_bookings[0].booking_status = 'refunded'
+  db.tables.bookings[0].event_date = addDays(future, 7)
+  for (const c of [m.cookie, j.cookie]) { const g = await get(c); assert.equal(g.state, 'checking'); assert.ok(!JSON.stringify(g).includes('chat.whatsapp')) }
+  const l = await (await owner.GET(new NextRequest(`http://x/api/admin/night-joins?date=${future}`))).json()
+  assert.deepEqual(l.matched.map((x: any) => x.cancelled), [true, true])
+  // Matched by the owner by hand: always trusted.
+  db.tables.night_joins[0].match_kind = 'owner'
+  assert.equal((await get(m.cookie)).state, 'join')
+})
+
+test('the WhatsApp message says "tonight" only on the night', () => {
+  const now = new Date('2026-12-30T08:00:00Z')
+  const nye = nj.waMessage('Ann Lee', 'L', '2026-12-31', 'NYE CRAWL', now)
+  assert.match(nye, /NYE CRAWL/); assert.match(nye, /tomorrow, Thursday 31 December, 9:30 PM/); assert.ok(!/tonight/i.test(nye))
+  assert.ok(!/tomorrow|tonight/.test(nj.waMessage('Ann', 'L', '2027-01-02', null, now)))
+  assert.match(nj.waMessage('Ann', 'L', '2026-12-30', null, now), /tonight’s Bangkok Club Crawl/)
 })
