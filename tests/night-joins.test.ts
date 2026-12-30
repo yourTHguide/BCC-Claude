@@ -164,3 +164,45 @@ test('the WhatsApp message says "tonight" only on the night', () => {
   assert.ok(!/tomorrow|tonight/.test(nj.waMessage('Ann', 'L', '2027-01-02', null, now)))
   assert.match(nj.waMessage('Ann', 'L', '2026-12-30', null, now), /tonight’s Bangkok Club Crawl/)
 })
+
+test('checking in twice shows one line; friends on the same booking stay separate', async () => {
+  night.whatsapp_group_link = 'https://chat.whatsapp.com/abc'
+  const list = async () => (await owner.GET(new NextRequest(`http://x/api/admin/night-joins?date=${future}`))).json()
+  const act = async (id: string, body: object) => assert.equal((await owner.POST(new NextRequest('http://x', { method: 'POST', body: JSON.stringify({ id, ...body }) }))).status, 200)
+  const ann = { code: '+44', phone: '7700900123', email: 'john@example.test', date: future }
+  // Unknown name first, then the right one: same number → one line, matched.
+  await post({ name: 'Zara Q', code: '+34', phone: '612345678', date: future })
+  await post({ name: 'Maria Garcia', code: '+34', phone: '612345678', date: future })
+  // Same person on two phones, then with a corrected number.
+  await post({ ...ann, name: 'John Smith' }); await post({ ...ann, name: 'John Smith' })
+  await post({ ...ann, name: 'John  smith', phone: '7700900999' })
+  // John's friend: same booking email, own name and number.
+  await post({ ...ann, name: 'Sam Friend', phone: '7700900555' })
+  let l = await list()
+  assert.deepEqual(l.matched.map((m: any) => [m.name, m.phone]), [['Maria Garcia', '+34612345678'], ['John smith', '+447700900999'], ['Sam Friend', '+447700900555']])
+  assert.equal(l.pending.length, 0, 'the unmatched first try is not listed as waiting')
+  await act(l.matched[1].id, { action: 'sent' })
+  await post({ ...ann, name: 'John Smith', phone: '7700900999' })
+  l = await list()
+  assert.equal(l.matched.length, 3)
+  assert.deepEqual(l.matched.map((m: any) => !!m.sentAt), [false, true, false], 'checking in again after sending is not "to send" again')
+  // A waiting guest who tried twice: one line, matched or ignored once.
+  await post({ name: 'Walk In', code: '+1', phone: '2025550123', date: future }); await post({ name: 'Walkin', code: '+1', phone: '2025550123', date: future })
+  l = await list(); assert.equal(l.pending.length, 1)
+  await act(l.pending[0].id, { action: 'match', kind: 'owner', name: 'Walk In' })
+  l = await list(); assert.deepEqual([l.pending.length, l.matched.length], [0, 4])
+  await post({ name: 'Spam One', code: '+1', phone: '2025550777', date: future }); await post({ name: 'Spam Two', code: '+1', phone: '2025550777', date: future })
+  l = await list(); await act(l.pending[0].id, { action: 'ignore' })
+  assert.equal((await list()).pending.length, 0)
+})
+
+test('Mission Control counts people, not check-ins, and skips cancelled bookings', async () => {
+  night.whatsapp_group_link = 'https://chat.whatsapp.com/abc'
+  for (const name of ['John Smith', 'John Smith']) await post({ name, code: '+44', phone: '7700900123', date: future })
+  await post({ name: 'Maria Garcia', code: '+34', phone: '612345678', date: future })
+  night.event_date = today
+  for (const t of ['night_joins', 'bookings', 'ota_bookings']) for (const r of db.tables[t]) r.event_date = today
+  assert.equal((await nj.joinTodos(db as any)).toSend, 2)
+  db.tables.ota_bookings[0].booking_status = 'refunded'
+  assert.equal((await nj.joinTodos(db as any)).toSend, 1)
+})
