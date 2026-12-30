@@ -15,6 +15,7 @@ import BookingsTab from './BookingsTab'
 import AddNightPanel, { OnSaleToggle } from './AddNightPanel'
 import VanPanel from './VanPanel'
 import MissionControl from './MissionControl'
+import { PAGE_LINKS } from '@/components/dashboard/DashboardMenu'
 import type { DoorGuest } from '@/lib/doorList'
 import type { GuestContact } from '@/lib/guestContact'
 
@@ -1386,7 +1387,7 @@ export default function Dashboard() {
           live in the className, not inline style, because an inline style
           always wins over a class for the same property — keeping them
           inline would silently defeat the sm: breakpoint overrides. */}
-      <div className="flex flex-col gap-3 py-3 px-4 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:gap-0 sm:py-0 sm:px-6" style={{ background:'rgba(26,0,21,0.98)', borderBottom:'1px solid rgba(255,255,255,0.06)' }}>
+      <div className="flex flex-col gap-3 py-3 px-4 sm:min-h-14 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:py-2 sm:px-6" style={{ background:'rgba(26,0,21,0.98)', borderBottom:'1px solid rgba(255,255,255,0.06)' }}>
         <div className="flex items-center justify-between sm:block">
           <a href="/dashboard" aria-label="Dashboard home" style={{ display:'flex', alignItems:'center' }}><img src="/images/bcc-logo.png" alt="Bangkok Club Crawl" style={{ height: '40px', width: 'auto', display: 'block' }} /></a>
           {/* Mobile: one ☰ menu instead of a long row of buttons (Nov 2026). */}
@@ -1404,7 +1405,7 @@ export default function Dashboard() {
                 {tab === 'mission' ? '🛰️ Mission Control' : tab === 'calendar' ? '📅 Calendar' : tab === 'bookings' ? '📋 Bookings' : '📊 Operations'}
               </button>
             ))}
-            {([['/dashboard/bokun','🔄 Bókun'],['/dashboard/leads','📨 Leads'],['/dashboard/products','🧩 Products'],['/dashboard/reports','📝 Reports'],['/dashboard/commissions','💸 Commission'],['/dashboard/host','🎤 Host view'],['/dashboard/team','👥 Team']] as const).map(([href,label]) => (
+            {PAGE_LINKS.map(([href,label]) => (
               <Link key={href} href={href} style={{ ...S.btn, ...S.btnGhost, display:'flex', alignItems:'center', textDecoration:'none', width:'100%' }}>{label}</Link>
             ))}
           </div>
@@ -1419,27 +1420,9 @@ export default function Dashboard() {
               {tab === 'mission' ? '🛰️ Mission Control' : tab === 'calendar' ? '📅 Calendar' : tab === 'bookings' ? '📋 Bookings' : '📊 Operations'}
             </button>
           ))}
-          <Link href="/dashboard/products" style={{ ...S.btn, ...S.btnGhost, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
-            🧩 Products
-          </Link>
-          <Link href="/dashboard/host" style={{ ...S.btn, ...S.btnGhost, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
-            🎤 Host view
-          </Link>
-          <Link href="/dashboard/team" style={{ ...S.btn, ...S.btnGhost, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
-            👥 Team
-          </Link>
-          <Link href="/dashboard/leads" style={{ ...S.btn, ...S.btnGhost, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
-            📨 Leads
-          </Link>
-          <Link href="/dashboard/bokun" style={{ ...S.btn, ...S.btnGhost, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
-            🔄 Bókun
-          </Link>
-          <Link href="/dashboard/reports" style={{ ...S.btn, ...S.btnGhost, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
-            📝 Reports
-          </Link>
-          <Link href="/dashboard/commissions" style={{ ...S.btn, ...S.btnGhost, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>
-            💸 Commission
-          </Link>
+          {PAGE_LINKS.map(([href,label]) => (
+            <Link key={href} href={href} style={{ ...S.btn, ...S.btnGhost, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>{label}</Link>
+          ))}
         </div>
         <div className={`${activeTab === 'mission' ? 'hidden' : 'flex'} items-center justify-center gap-3`}>
           <button onClick={prevMonth} style={{ ...S.btn, ...S.btnGhost, padding:'0 12px' }}>‹</button>

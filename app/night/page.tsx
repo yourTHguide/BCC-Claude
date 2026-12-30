@@ -139,7 +139,7 @@ export default function NightPage() {
               <div style={{ borderRadius: '14px', background: '#1A0015', padding: '18px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div>
                   <p style={{ margin: '0 0 6px', fontSize: '17px', fontWeight: 700 }}>📲 We use WhatsApp on the night</p>
-                  <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.8)' }}>Updates, the meeting point, photos and the quickest way to reach your host. The group is created <b>on the day</b> — leave your details and we’ll send you the link on WhatsApp.</p>
+                  <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.8)' }}>Updates, the meeting point, photos and the quickest way to reach your host. Leave your details to get your group link.</p>
                 </div>
                 <label style={label}>Name on your booking<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="e.g. Ann Lee" maxLength={80} style={field} /></label>
                 <label style={label}>Email used for your booking<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" placeholder="you@email.com" style={field} /></label>
@@ -173,7 +173,7 @@ export default function NightPage() {
               <div style={{ ...box, borderColor: 'rgba(110,231,183,0.45)', background: 'rgba(110,231,183,0.08)', padding: '18px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <p style={{ margin: 0, fontSize: '18px', fontWeight: 700 }}>✓ Thanks {s.name.split(' ')[0]} — we found your booking</p>
                 <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.85)' }}>Bangkok Club Crawl · <b>{pretty(s.date, true)}</b></p>
-                <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.85)' }}>We’ll send the group link to <b>{s.phone}</b> on WhatsApp on the day, before 7 PM. Your host will be inside to welcome you.</p>
+                <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.85)' }}>The button to join your WhatsApp group will appear <b>on this page</b>, by 7 PM on the day. We’ll use <b>{s.phone}</b> if we need to reach you.</p>
               </div>
             ) : (
               <div style={{ ...box, borderColor: 'rgba(252,211,77,0.45)', background: 'rgba(252,211,77,0.08)', padding: '18px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -196,15 +196,15 @@ export default function NightPage() {
         {state === 'join' && (
           <>
             <div>
-              <p style={{ margin: '0 0 4px', fontSize: '11px', letterSpacing: '0.15em', textTransform: 'uppercase', fontWeight: 600, color: '#FF5C85' }}>Tonight</p>
-              <h1 style={{ margin: '0 0 6px', fontSize: '26px', lineHeight: 1.2 }}>Tonight’s the night!</h1>
-              <p style={{ margin: 0, fontSize: '15px', color: 'rgba(255,255,255,0.72)' }}>{pretty(s.date, true)} · {s.nightName}</p>
+              <p style={{ margin: '0 0 4px', fontSize: '11px', letterSpacing: '0.15em', textTransform: 'uppercase', fontWeight: 600, color: '#FF5C85' }}>{s.tonight ? 'Tonight' : 'You’re in'}</p>
+              <h1 style={{ margin: '0 0 6px', fontSize: '26px', lineHeight: 1.2 }}>{s.tonight ? 'Tonight’s the night!' : `See you on ${pretty(s.date, true)}!`}</h1>
+              <p style={{ margin: 0, fontSize: '15px' }}>{s.tonight ? `${pretty(s.date, true)} · ` : ''}{s.nightName}</p>
             </div>
             <div style={{ borderRadius: '16px', padding: '2px', background: gradient }}>
               <div style={{ borderRadius: '14px', background: '#1A0015', padding: '18px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <p style={{ margin: 0, fontSize: '17px', fontWeight: 700 }}>📲 Your group chat is open, {s.name.split(' ')[0]}</p>
-                <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.8)' }}>Updates, photos and the quickest way to reach your host tonight. Your host is already inside — say hi!</p>
-                <a href={s.groupLink} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '54px', borderRadius: '12px', background: gradient, color: '#fff', textDecoration: 'none', fontSize: '16px', fontWeight: 700 }}>Join the WhatsApp group</a>
+                <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: 'rgba(255,255,255,0.8)' }}>Updates, photos and the quickest way to reach your host.</p>
+                <a href={s.groupLink} target="_blank" rel="noopener noreferrer" onClick={() => { fetch('/api/night/joined', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: s.date }) }).catch(() => {}) }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '54px', borderRadius: '12px', background: gradient, color: '#fff', textDecoration: 'none', fontSize: '16px', fontWeight: 700 }}>Join the WhatsApp group</a>
               </div>
             </div>
             {s.meetUp && (

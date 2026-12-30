@@ -9,22 +9,26 @@ import { usePathname } from 'next/navigation'
 // dashboard (it has its own menu) or on the host view / check-in, which hosts
 // use and which must not lead into the owner dashboard.
 
-const LINKS: [string, string][] = [
+// Also used by the main dashboard's own menu: one list, so no page can miss a tab.
+export const LINKS: [string, string][] = [
   ['/dashboard', '🛰️ Mission Control'],
   ['/dashboard?tab=calendar', '📅 Calendar'],
   ['/dashboard?tab=bookings', '📋 Bookings'],
   ['/dashboard?tab=operations', '📊 Operations'],
+  ['/dashboard/guests', '🙋 Guests'],
   ['/dashboard/bokun', '🔄 Bókun'],
   ['/dashboard/leads', '📨 Leads'],
   ['/dashboard/products', '🧩 Products'],
   ['/dashboard/reports', '📝 Reports'],
   ['/dashboard/academy', '📚 Academy'],
   ['/dashboard/requests', '🔁 Requests'],
-  ['/dashboard/whatsapp', '📲 WhatsApp list'],
   ['/dashboard/commissions', '💸 Commission'],
   ['/dashboard/host', '🎤 Host view'],
   ['/dashboard/team', '👥 Team'],
 ]
+
+/** Everything except the tabs of the main dashboard itself. */
+export const PAGE_LINKS = LINKS.filter(([href]) => href !== '/dashboard' && !href.includes('?'))
 
 export function showDashboardMenu(pathname: string): boolean {
   if (pathname === '/dashboard') return false

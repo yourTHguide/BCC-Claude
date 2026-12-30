@@ -20,6 +20,7 @@ export function generateConfirmedMeetupEmail({
   meetUpLocation,
   whatsappGroupLink,
   storefront,
+  tonight = true,
 }: {
   guestName: string
   nightName: string
@@ -29,6 +30,7 @@ export function generateConfirmedMeetupEmail({
   // Stage 10 Phase 6 — defaults to 'bcc', byte-identical output for every
   // pre-Phase-6 call site (see emails/cancellation.ts for the same pattern).
   storefront?: Storefront | null
+  tonight?: boolean // false when it goes out before the day
 }) {
   const formattedDate = formatLocalDate(eventDate)
   const firstName = guestName?.split(' ')[0] || 'Guest'
@@ -49,7 +51,7 @@ export function generateConfirmedMeetupEmail({
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<title>Tonight is confirmed — ${brand.name}</title>
+<title>${tonight ? 'Tonight is' : 'Your night is'} confirmed — ${brand.name}</title>
 </head>
 <body style="margin:0;padding:0;background:#0D000A;font-family:'Helvetica Neue',Arial,sans-serif">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#0D000A;padding:40px 20px">
@@ -58,13 +60,13 @@ export function generateConfirmedMeetupEmail({
 
 <tr><td style="background:linear-gradient(135deg,#EA003A,#820065);border-radius:12px 12px 0 0;padding:36px 32px;text-align:center">
 <p style="margin:0 0 8px;font-weight:700;font-size:13px;letter-spacing:0.2em;text-transform:uppercase;color:rgba(255,255,255,0.70)">${brand.shortName}</p>
-<h1 style="margin:0;font-size:28px;font-weight:700;color:#fff;line-height:1.2">Tonight is confirmed.</h1>
+<h1 style="margin:0;font-size:28px;font-weight:700;color:#fff;line-height:1.2">${tonight ? 'Tonight is confirmed.' : `See you on ${formattedDate}.`}</h1>
 <p style="margin:12px 0 0;font-size:16px;color:rgba(255,255,255,0.80);font-style:italic">${nightName} · ${formattedDate}</p>
 </td></tr>
 
 <tr><td style="background:#1A0015;padding:28px 32px;border-left:1px solid rgba(255,255,255,0.06);border-right:1px solid rgba(255,255,255,0.06)">
 <p style="margin:0 0 20px;font-size:15px;color:rgba(255,255,255,0.70)">Hey ${firstName},<br><br>
-We've got enough of a crew tonight — it's happening. Here's where to be.</p>
+${tonight ? "We've got enough of a crew tonight — it's happening. Here's where to be." : `Your night is confirmed for <b style="color:#fff">${formattedDate}</b>. Here's where to be.`}</p>
 
 <table width="100%" cellpadding="0" cellspacing="0" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;margin-bottom:20px">
 <tr><td style="padding:20px 24px">
@@ -93,7 +95,7 @@ We've got enough of a crew tonight — it's happening. Here's where to be.</p>
 <tr><td style="background:#1A0015;padding:0 32px 24px;border-left:1px solid rgba(255,255,255,0.06);border-right:1px solid rgba(255,255,255,0.06)">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:rgba(234,0,58,0.08);border:1px solid rgba(234,0,58,0.20);border-left:3px solid #EA003A;border-radius:10px">
 <tr><td style="padding:20px 24px;text-align:center">
-<p style="margin:0 0 12px;font-size:13px;color:rgba(255,255,255,0.80)">Please join the group chat — this is where tonight's updates go out.</p>
+<p style="margin:0 0 12px;font-size:13px;color:rgba(255,255,255,0.80)">Please join the group chat — this is where ${tonight ? "tonight's" : 'the'} updates go out.</p>
 <a href="${whatsappGroupLink}" style="display:inline-block;background:#EA003A;color:#fff;font-weight:700;font-size:14px;text-decoration:none;padding:12px 28px;border-radius:8px">Join WhatsApp group</a>${lateNote}
 </td></tr>
 </table>
