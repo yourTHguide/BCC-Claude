@@ -252,8 +252,8 @@ export async function buildMissionControl(db: SupabaseClient, now = new Date()) 
   // /night page: numbers still unmatched by 5 PM, and matched guests waiting for the group link.
   try {
     const j = await joinTodos(db, now)
-    if (j.toSend) todo.push({ id: 'night-send', level: 'orange', title: `Send tonight’s group link to ${j.toSend} guest${j.toSend === 1 ? '' : 's'}`, detail: 'They left their WhatsApp on /night', href: `/dashboard/whatsapp?date=${j.today}`, action: 'Send' })
-    if (j.pending) todo.push({ id: 'night-check', level: 'orange', title: `${j.pending} WhatsApp number${j.pending === 1 ? '' : 's'} to check for tonight`, detail: 'Didn’t match a booking — match or ignore', href: `/dashboard/whatsapp?date=${j.today}`, action: 'Check' })
+    if (j.toSend) todo.push({ id: 'night-send', level: 'orange', title: `Send tonight’s group link to ${j.toSend} guest${j.toSend === 1 ? '' : 's'}`, detail: 'They left their WhatsApp on /night', href: `/dashboard/guests?date=${j.today}`, action: 'Send' })
+    if (j.pending) todo.push({ id: 'night-check', level: 'orange', title: `${j.pending} WhatsApp number${j.pending === 1 ? '' : 's'} to check for tonight`, detail: 'Didn’t match a booking — match or ignore', href: `/dashboard/guests?date=${j.today}`, action: 'Check' })
   } catch { /* table not on this database yet */ }
 
   // Review emails (last 30 days) and private feedback received.

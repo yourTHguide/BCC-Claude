@@ -5,6 +5,7 @@ import { generateConfirmedMeetupEmail } from '@/emails/confirmed-meetup'
 import type { Storefront } from '@/lib/storefront'
 import { resendFromHeader } from '@/lib/storefrontBrand'
 import { requireRole } from '@/lib/admin-auth'
+import { bangkokToday } from '@/lib/nightJoin'
 
 
 export async function POST(req: NextRequest) {
@@ -100,6 +101,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Cannot send yet', missing }, { status: 400 })
     }
 
+    const tonight = event.event_date === bangkokToday()
+    const day = new Date(event.event_date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
     let sent = 0
     let skippedNoEmail = 0
     const sentAt = new Date().toISOString()
@@ -114,11 +117,12 @@ export async function POST(req: NextRequest) {
         meetUpLocation: event.meet_up_location,
         whatsappGroupLink: event.whatsapp_group_link,
         storefront: guest.storefront,
+        tonight,
       })
       const { error: emailError } = await sendEmail({
         from: resendFromHeader(guest.storefront),
         to: guest.email,
-        subject: `Tonight is confirmed — ${event.night_name}`,
+        subject: tonight ? `Tonight is confirmed — ${event.night_name}` : `You’re confirmed for ${day} — ${event.night_name}`,
         html,
       })
       if (emailError) {

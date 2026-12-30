@@ -9,5 +9,5 @@ test('the main dashboard uses the shared menu list, on phone and computer', () =
   assert.equal(page.match(/PAGE_LINKS\.map/g)?.length, 2)
   assert.ok(!/href="\/dashboard\/(products|team|leads|reports)"/.test(page), 'no second hand-written list')
   const menu = readFileSync(new URL('../components/dashboard/DashboardMenu.tsx', import.meta.url), 'utf8')
-  assert.match(menu, /'\/dashboard\/whatsapp'/)
+  assert.match(menu, /'\/dashboard\/guests'/)
 })

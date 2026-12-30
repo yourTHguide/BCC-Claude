@@ -157,14 +157,15 @@ export async function submitJoin(db: SupabaseClient, input: { name?: unknown; em
   return { status: 200, body: await pageState(db, device, now) }
 }
 
-async function nightOn(db: SupabaseClient, date: string, eventId: string | null) {
+const NIGHT_COLS = 'id, event_date, night_slug, night_name, whatsapp_group_link, meet_up_location, is_open, operation_verdict, capacity'
+export async function nightOn(db: SupabaseClient, date: string, eventId: string | null) {
   if (eventId) {
-    const { data } = await db.from('event_dates').select('id, night_name, whatsapp_group_link, meet_up_location').eq('id', eventId).maybeSingle()
+    const { data } = await db.from('event_dates').select(NIGHT_COLS).eq('id', eventId).maybeSingle()
     if (data) return data as any
   }
   const { data: product } = await db.from('products').select('id').eq('slug', BCC_PRODUCT_SLUG).maybeSingle()
   if (!product) return null
-  const { data: rows } = await db.from('event_dates').select('id, night_name, whatsapp_group_link, meet_up_location, is_open').eq('product_id', (product as any).id).eq('event_date', date)
+  const { data: rows } = await db.from('event_dates').select(NIGHT_COLS).eq('product_id', (product as any).id).eq('event_date', date)
   const list = (rows ?? []) as any[]
   return list.find((r) => r.whatsapp_group_link) ?? list.find((r) => r.is_open) ?? list[0] ?? null
 }
@@ -262,19 +263,32 @@ function mainEntry(g: any[], active?: Set<string>) {
 }
 const sentFor = (g: any[], main: any) => g.filter((r) => r.phone === main.phone && r.sent_at).map((r) => r.sent_at).sort().at(-1) ?? null
 
-export async function ownerList(db: SupabaseClient, date: string) {
-  const [{ data }, night] = await Promise.all([db.from('night_joins').select('*').eq('event_date', date), nightOn(db, date, null)])
+/** One line per person who checked in for a date (ignored ones left out). */
+export async function personLines(db: SupabaseClient, date: string, night: any) {
+  const { data, error } = await db.from('night_joins').select('*').eq('event_date', date)
+  if (error) throw error
   const rows = ((data ?? []) as any[]).sort((a, b) => a.created_at.localeCompare(b.created_at))
   const link = night?.whatsapp_group_link ?? null
   const active = await activeIds(db, date, rows.filter((r) => r.status === 'matched'))
-  const view = (r: any) => ({ cancelled: r.status === 'matched' && !stillOn(r, active), id: r.id, name: r.name, email: r.email, phone: r.phone, status: r.status, matchedName: r.matched_name, matchKind: r.match_kind, sentAt: r.sent_at, createdAt: r.created_at, waUrl: link ? waLink(r.phone, waMessage(r.name, link, date, night?.night_name ?? null)) : null })
-  const people = groupPeople(rows).map((g) => { const main = mainEntry(g, active); return { ...main, sent_at: sentFor(g, main), first: g.map((r) => r.created_at).sort()[0] } })
-    .sort((a, b) => a.first.localeCompare(b.first))
+  return groupPeople(rows).map((g) => {
+    const r = mainEntry(g, active)
+    return {
+      id: r.id as string, name: r.name as string, email: r.email, phone: r.phone as string, status: r.status as 'matched' | 'pending',
+      cancelled: r.status === 'matched' && !stillOn(r, active), matchedName: r.matched_name, matchKind: r.match_kind, bookingId: r.booking_id, bokunId: r.bokun_booking_id,
+      sentAt: sentFor(g, r), joinedAt: g.map((x) => x.joined_at).filter(Boolean).sort().at(-1) ?? null, createdAt: g.map((x) => x.created_at).sort()[0] as string,
+      waUrl: link ? waLink(r.phone, waMessage(r.name, link, date, night?.night_name ?? null)) : null,
+    }
+  }).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+export async function ownerList(db: SupabaseClient, date: string) {
+  const night = await nightOn(db, date, null)
+  const people = await personLines(db, date, night)
   const pending = people.filter((r) => r.status === 'pending')
   return {
-    date, nightName: night?.night_name ?? null, groupLink: link,
-    matched: people.filter((r) => r.status === 'matched').map(view),
-    pending: pending.map(view),
+    date, nightName: night?.night_name ?? null, groupLink: night?.whatsapp_group_link ?? null,
+    matched: people.filter((r) => r.status === 'matched'),
+    pending,
     candidates: pending.length ? (await candidatesFor(db, date, { bokun: false })).map((c) => ({ kind: c.kind, id: c.id, name: c.name })) : [],
   }
 }
